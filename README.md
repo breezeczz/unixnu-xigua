@@ -35,25 +35,3 @@
 
 完整重建需要原有私有构建树、匹配的工具链与源码，以及自行准备的 Apple 系统输入和厂商固件。系统镜像、内核二进制、固件、签名材料及设备原始日志均保存在 Git 之外。
 
-## 核对本地启动镜像
-
-在仓库根目录运行以下命令，并将最后一个参数换成本地镜像路径。它会核对文件大小和 SHA-256。
-
-```sh
-python3 - /path/to/boot.img <<'PY'
-import hashlib
-import json
-import sys
-from pathlib import Path
-
-expected = json.loads(Path("mainline.json").read_text())["artifacts"]["boot_image"]
-image = Path(sys.argv[1])
-with image.open("rb") as stream:
-    actual = hashlib.file_digest(stream, "sha256").hexdigest()
-if image.stat().st_size != expected["bytes"] or actual != expected["sha256"]:
-    raise SystemExit("启动镜像与所选主线不匹配")
-print(actual)
-PY
-```
-
-重打包生成的启动 nonce 和 UTC 时间会改变镜像哈希。选定真机镜像对应清单中的 `device_verification.image_sha256`，同一内核的主机重打包记录见 `host_repack`。
