@@ -1,6 +1,6 @@
 {
   "target": "xigua iOS 27.0.1 24A446",
-  "selected_at": "2026-11-21T16:29:49Z",
+  "selected_at": "2026-11-21T19:59:50Z",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,24 +10,25 @@
   "modem_stage": 5,
   "artifacts": {
     "boot_image": {
-      "sha256": "d35cccd88d9c580eba82c51266a468d74f073e4cd104580b2b8f6da5b13b6013",
+      "sha256": "ee4ca189b72b1864d12b54d27fda19d4ac2b21e6303aac75cba881dbbc60f087",
       "bytes": 86298624
     },
     "prelinked_kernel": {
-      "sha256": "3ba440671b7a3dc4da114d5d10bcdf7c2dbe35d9330c07a2e035366b01fb6673",
-      "bytes": 116047872
+      "sha256": "a7e93c2437ea876d850149f3e748e16fbe5a25ffea37977389f363296570f7be",
+      "bytes": 116064256
     },
     "native_kernel": {
-      "sha256": "6eb9292252430911170a2d5bd8222abaebcfbc9f1fa1ecc88bb2005ad1296156",
-      "bytes": 42564088
+      "sha256": "08fed754f26d2767a41529ce70a05f37cfe52ada12582b58a9efe2c413083894",
+      "bytes": 42583296
     },
     "packed_kernel": {
-      "sha256": "439e1f7a809668aec124c922e177c7b2062c847b07bd2ea791dc9e8e0f6dca79",
-      "bytes": 57186624
+      "sha256": "adcf5876e3935d5f77584e4a0863fd1bd22c664d97969bd7ae70335cdf0a49f3",
+      "bytes": 57203024
     },
-    "audio_hal_executable": {
-      "sha256": "ce127e0d73230c5f0c86b42c7369122f2113a6227ae47ba3c27e9c66805a9c36",
-      "bytes": 105856
+    "audio_hal": {
+      "pure_kernel_ioaudio2": true,
+      "userspace_hal_plugin": null,
+      "sheng_audio_removed": true
     }
   },
   "input_revisions": {
@@ -36,28 +37,38 @@
     "kernel_source": "ac9718fb1af618d5ce8678d0dc6e8a58f252216f"
   },
   "build_record_sha256": {
-    "selection": "ff9a5a6b6974014eb23849f99acfcef7b0d8f8a4b0584e7f8e8fa812da878791",
-    "kernel_inputs": "e719ed6b6d30670480367cff302680c2ca4c55e1dd48f71f9deea36fccd38fd3",
-    "image_receipt": "fef28483b7e0407ed4f173d0fb42d56397794674f2350f2185f423ec12380be0",
+    "selection": "f7e5ebf92cf9c4508c5dfa59886fa8b0a8208956cf162fc6b8294259896512b7",
+    "kernel_inputs": "cbafedf0e4e3148a13553f50af57243fa78d2db44ff93e26dde29271043e6bc8",
+    "image_receipt": "80bb192199d880000b320b4d5cc103b67a70fe40b331fc135284a2618347c385",
     "host_evidence": "821ee0735867a8e67609fde81ea962d47c2ab9fcfd4b5b66a723d5daeab1817c",
-    "device_evidence": "7c8482492e0131306835431910c5f214b786f9509c4ebf43d9b975b5c33c7c2f",
-    "pack_arguments": "60a6a4581ada7fb649d6316d20675de9a587fb2d6b1eef61d79127f1a6f80ad3",
-    "prelink_report": "00e5551e30f1001124f05266a041ebb8c82be872dbc4a918e2938299a1bddb2b"
+    "device_evidence": "c471ab1f1aee874f2d5f50da8e29c2ff9107c5060057d5742bb49b2543a94c9e",
+    "pack_arguments": "421c8c1bad80445b8908b9d5adc73c198175e0aa89504721f104f378bc6ce725",
+    "prelink_report": "60f4dd139e5a9f92d0412d101928f913a611f79aac97f82916b7c0893a8f9018"
   },
   "device_verification": {
-    "record": "mD4b_dual_sim_audible_receiver_and_speakerphone",
-    "image_sha256": "d35cccd88d9c580eba82c51266a468d74f073e4cd104580b2b8f6da5b13b6013",
-    "kernel_sha256": "3ba440671b7a3dc4da114d5d10bcdf7c2dbe35d9330c07a2e035366b01fb6673",
-    "android_boot_completed": true
+    "record": "mE2_pure_kernel_ioaudio2_3phase_audio_and_dualsim_vonr",
+    "image_sha256": "ee4ca189b72b1864d12b54d27fda19d4ac2b21e6303aac75cba881dbbc60f087",
+    "kernel_sha256": "a7e93c2437ea876d850149f3e748e16fbe5a25ffea37977389f363296570f7be",
+    "cdc_sha256": "daa148db2cc88f110b1cf01f23ea97e96e77b681b8e4349c43254c009a9d54b4",
+    "pure_kernel_ioaudio2": true,
+    "sheng_audio_hits": 0,
+    "ioa2_clock_reanchors": 0,
+    "speaker_peak_precall_dtmf": 477,
+    "receiver_peak_vonr": 9108,
+    "speaker_peak_speakerphone": 2182,
+    "speaker_peak_postcall_ringtone": 11709,
+    "mic_nonzero_samples": 5294685,
+    "android_boot_completed": true,
+    "android_return_seconds": 698.1
   },
   "host_repack": {
-    "sha256": "749dfdbbd31f0bf1ddcce249ad46ede2edac21a1782b7fdad1d8eb27539ad95e",
+    "sha256": "951671d5826f74a727e71d03c2a35d82e625ff8d37981124b8df0cecc50f5bcb",
     "bytes": 86298624
   },
   "private_tool_sha256": {
-    "build_ap_ims_candidate.py": "448c772c54822c66c7faa94a6385e22a0ca979e0229838af61bcd7de7f1cd09d",
+    "build_ap_ims_candidate.py": "fc0159fd4d55a2152e573f7396203bf240e4cb36e0b355227eef174cbd0ce4d7",
     "build-ios27-audio-bt-entry-cellular-image.py": "8e030df473d1d7e108b66e500cbb04426896653cde544cc2ec7e7bba3161b4f0",
-    "repack-default.py": "efefe4b3e16b11be2d2b03829db64d736b835974493ba6e1f80bfe7e8e48a2ea",
+    "repack-default.py": "d66857111600397e3f15d8cd4702a79583307566dea008176a744151b3ba6681",
     "build.py": "03b6eb65c2907c42293dc670ed3d5ee3a9e1541e9a1bf3a6437db7a38548de35"
   },
   "build_inputs_sha256": {
@@ -350,6 +361,14 @@
     }
   },
   "overlay_source_sha256": {
+    "audio/IOAudio2Bindings.S": "10d87f3ca285c4df725fea5d80dfd4e7cc77c1f317c3b891ef0b8e389dacc85f",
+    "audio/OriginalIOAudio2ABI.h": "fa669bd29c0c62091d4c81a57ecacf525d65407318ff506a31e8fe15fd07a1a2",
+    "audio/XiguaAudioPcm.cpp": "e94b38c70971e787fff14b7eeec75f5917b4650842c3ffa6f37a7e7da4e97427",
+    "audio/XiguaIOA2Audio.cpp": "f444872a83a053edf4083855779571fd0a51ba0474e2ef37920b3a8643d7bebc",
+    "audio/XiguaIOA2Audio.h": "759b233d81ee2318ab81ffcc63384d8bfa8d2db886c9b468730c26b66eb5a92a",
+    "audio/XiguaVoiceCallState.h": "b520801f385c0372fa93b9f61cd0e92d2b7549f8820a905750dac6135b0d648c",
+    "audio/XiguaVoiceDemand.inc": "92aa90113e2961e1aee808ef8e715c5dbe0d5b0f2dd3ace2e05e73ea36dc9532",
+    "audio/XiguaVoiceGraphProbe.inc": "07e8d8cd2037388ea8ca28ae09a387c54bdbbdc51ff0612d7f43304f9a0c2d75",
     "owner/QcomGlink.c": "97273970097f35b408fed8f0e3e28c57033404325a03bab0443242bfe5c629df",
     "owner/QcomGlink.h": "0029d0436c9adc53ede5f9db0a299265e2deaa8610c5421fbea7af18b17c6f3e",
     "owner/XiguaBasebandControlContext.h": "63b686e42080e0d8e60264fe1e1975db227867ff7f4784223db1b09de1f9df8e",
@@ -362,15 +381,6 @@
     "owner/XiguaModemIpaLive.inc": "71c16e019d0f1bd2fbd901a91696676b6a66cb6cfdc26dadd77e05c7b965bcc6",
     "owner/XiguaModemUimPolicy.h": "2a05018b5bbc11b8fb7ae8ece9232eeafd24b35af073a51dbfed93b1e3df63a4",
     "owner/XiguaMpssBoot.cpp": "a2cba48d4680b52c07259f62d7a3e703b0bf8323f51da273b8762c270e1c3d1f",
-    "audio/XiguaAudioPcm.cpp": "38055e9037b51a467b1d9a529b1f3a121c9314a91f65b62014fe1825606a05db",
-    "audio/XiguaVoiceCallState.h": "b520801f385c0372fa93b9f61cd0e92d2b7549f8820a905750dac6135b0d648c",
-    "audio/XiguaVoiceDemand.inc": "eb24891d1789ba0809868d00ad52427e7a3d00826fdeff779b0a5cad294950fb",
-    "audio/XiguaVoiceGraphProbe.inc": "3ebd42dd000158e23bfd4207479808ba789a8d8052b2d2b3a79cd44132a9db96",
-    "audio-hal/source/ShengAudioAbi.h": "2d7501145369fc124190366633ae1de59cf4f75822a0479693c887fa60373d4e",
-    "audio-hal/source/ShengAudioPlugIn.c": "a0252367794bb9a00aebcbfa0a4e64c1a2c8d504e15b8b3c99264fed1b5d3244",
-    "audio-hal/source/XiguaAudioPhysical27.inc": "1461406c86d8c1806afda29590368fd7d4a7f38137ec984eb6443c049ab263a8",
-    "audio-hal/source/XiguaVoiceRouteProbe.h": "6249aa5edf5ea72158217e089300bfd51a1f6273f00568f142f9a8b9d3ff8538",
-    "audio-hal/source/XiguaVoiceServerRouteProbe.inc": "e97e46b1d6d74e348950e94dab939bfa6ff0d489100307ab39e555fc563e3264",
     "wds-bridge/baseband/CommCenterAbpReset.inc": "198ed90ea33751aa95837258fa16e1f0a3ccbfeabe3e6139098241c77f27bf61",
     "wds-bridge/baseband/CommCenterAttachProfile.inc": "dc41888e6acca0e9c747528e1cc113b60610aa38598d5ccb852c13106215c78e",
     "wds-bridge/baseband/CommCenterBootState.inc": "c18ea9a9452448d2ab96f7f9558085ada5585500e763c1d87a15b03f708ccee7",

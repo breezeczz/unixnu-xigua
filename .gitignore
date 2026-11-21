@@ -19,8 +19,6 @@
 !/board/package/ios27-usb/**/*.inc
 !/overrides/
 !/overrides/audio/
-!/overrides/audio-hal/
-!/overrides/audio-hal/source/
 !/overrides/owner/
 !/overrides/wds-bridge/
 !/overrides/wds-bridge/baseband/
@@ -28,3 +26,4 @@
 !/overrides/**/*.c
 !/overrides/**/*.cpp
 !/overrides/**/*.inc
+!/overrides/**/*.S

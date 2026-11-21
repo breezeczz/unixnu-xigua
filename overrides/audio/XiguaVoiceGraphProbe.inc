@@ -97,7 +97,7 @@ static bool voiceEndpointConfiguration(uint8_t *packet, uint32_t bytes,
 __attribute__((minsize)) static bool voiceHandsetCall(const VoiceRoute &route, const XiguaVoiceCall *selected = nullptr)
 {
     uint8_t packet[GPR_MAX_PACKET];
-    if (configureOutputRoute(ShengAudioRouteReceiver) || !microphoneAcquire()) return false;
+    if (configureOutputRoute(XIGUA_IOA2_ROUTE_RECEIVER) || !microphoneAcquire()) return false;
     const ArFormat receiver_format = {48000, 24, 2};
     const ArFormat microphone_format = {48000, 16, 1};
     uint32_t receiver_line = 1;
@@ -140,6 +140,9 @@ __attribute__((minsize)) static bool voiceHandsetCall(const VoiceRoute &route, c
            !__atomic_load_n(&disconnected, __ATOMIC_ACQUIRE)) {
         ArAnswer unused;
         answer(unused, 50);
+#if XIGUA_AUDIO_SERVICE
+        xigua_ioa2_audio_tick();
+#endif
         if (!progress()) return false;
         XiguaVoiceCall current = {};
         const int present = selected ? xigua_voice_call_read(voiceCalls, *selected, &current) : 1;

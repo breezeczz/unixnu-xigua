@@ -30,10 +30,10 @@ static bool serveVoiceDemand()
     while (!shuttingDown() && !__atomic_load_n(&serviceStop, __ATOMIC_ACQUIRE) &&
            !__atomic_load_n(&disconnected, __ATOMIC_ACQUIRE)) {
         voiceHandoffRequested = false;
-        const unsigned route = __atomic_load_n(&wantedRoute, __ATOMIC_ACQUIRE);
-        if ((route != ShengAudioRouteSpeaker && route != ShengAudioRouteReceiver) ||
+        const unsigned route = __atomic_load_n(&g_xigua_ioa2_state.wanted_route, __ATOMIC_ACQUIRE);
+        if ((route != XIGUA_IOA2_ROUTE_SPEAKER && route != XIGUA_IOA2_ROUTE_RECEIVER) ||
             configureOutputRoute(route)) return false;
-        __atomic_store_n(&control->out_route, route, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_xigua_ioa2_state.active_route, route, __ATOMIC_RELEASE);
         if (!openGraphs() || !captureMic(true)) {
             ordinaryGraphUncertain = true;
             return false;
