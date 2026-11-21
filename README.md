@@ -28,7 +28,8 @@
 ## 仓库内容与构建
 
 - [board/](board/) 包含板级配置、构建选项和收录的板载驱动源码。
-- [overrides/](overrides/) 包含所选主线的部分音频、HAL、基带和双卡适配源码。
+- `overrides/audio/`、`overrides/owner/` 和 `overrides/wds-bridge/` 收录内核侧的音频、基带与双卡适配源码。 [适配源码](overrides/)
+- `overrides/audio-hal/source/` 收录 UniXNU 自行实现的 CoreAudio 用户态插件源码。主线将它构建为独立的 `ShengAudio.pdev`，通过只读 HAL 挂载供系统音频服务加载。主线保留 Apple 原装用户态文件和封印系统卷。 [音频插件源码](overrides/audio-hal/source/)
 - [mainline.json](mainline.json) 保存上游修订、构建输入与产物的 SHA-256，以及主机重打包和真机验证记录。
 - 适用的许可证见 [LICENSE](LICENSE) 与 [ShengUfs 许可证](LICENSES/ShengUfs.txt)。各源码文件保留其 SPDX 标记。
 
