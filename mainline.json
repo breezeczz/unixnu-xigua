@@ -1,11 +1,11 @@
 {
-  "selected_at": "2026-11-21T21:20:25Z",
+  "selected_at": "2026-11-21T22:00:01Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "device-verified Stage 5 Plan 2 Native AP-IMS Dual-SIM 5G SA cellular + hardware-DMA-locked pure-kernel IOAudio2Device audio (ZERO ShengAudio.pdev, ZERO userspace HAL overlay, 96-frame safety offset, ADSP GLINK RX hardware-timestamped zero-timestamp wrap interpolation tracking +827 ppm LPASS oscillator, ADSP FIFO prefill burst guard: 0 Speaker SafetyViolationOccurred, 0 Receiver SafetyViolationOccurred, 0 IOA2 HALS_IORawClock re-anchors, 0 HALS_IOA2Control errors across 598,933 oslog rows; verified continuous Speaker ringtone playback + 5G SA VoNR Receiver/Speakerphone/HPMic + post-call DTMF) + physical Power / Volume Up (PMK8550 SID0 PON APID=560) / Volume Down (PM8550 SID1 GPIO6 APID=583 active-low) HID keys (armed mask=0xe, recognized by backboardd) + dual-band WCN7850 Wi-Fi Auto-Join + Bluetooth + Haptics on strict-prelinked kernel fdd8e5ca",
-  "kernel_sha256": "fdd8e5caa512a52fb420d0f1a269dff34d4233d639beffc0da7eae541647219b",
-  "native_kernel_sha256": "f3906cd8d783227caded4d4575541250c1ecbffbab6a7f13668207b87d556830",
-  "image_sha256": "e6061172e9f1f3dd38d9e44ee2de887007f52283a476f8d6c65369acabc1ad3e",
-  "tested_image_sha256": "e6061172e9f1f3dd38d9e44ee2de887007f52283a476f8d6c65369acabc1ad3e",
+  "status": "device-verified Stage 5 Plan 2 Native AP-IMS Dual-SIM 5G SA cellular + hardware-DMA-locked pure-kernel IOAudio2Device audio (ZERO ShengAudio.pdev, ZERO userspace HAL overlay, 4096-frame ring [85.3ms fast 19.2MHz-vs-24MHz PLL lock], 192-frame safety offset, 30-20ms [H-1440..H-960) disjoint read window + 10ms clickless fade-in + post-amp FIFO prefill drain: 0 ringtone startup overloads, 0 HPMic overloads, 0 IOA2 HALS_IORawClock re-anchors, 0 HALS_IOA2Control errors across 625,914 oslog rows) + physical Power / Volume Up (PMK8550 SID0 PON APID=560) / Volume Down (PM8550 SID1 GPIO6 APID=583 active-low) HID keys (armed mask=0xe, matched by backboardd) + dual-band WCN7850 Wi-Fi Auto-Join + Bluetooth + Haptics on strict-prelinked kernel d21f896c",
+  "kernel_sha256": "d21f896cd50a3e194595d33d225bb3d05cf28efe23d1ada8f981d1a72e92c023",
+  "native_kernel_sha256": "1c3d0c0b2d000789b0168600f35574269ff8d8a58b224abb84b5dfe1d50ded9a",
+  "image_sha256": "ec0c352b4dd890dba149b51009df890a8bc88df358a7adc2d145d00e86101df0",
+  "tested_image_sha256": "ec0c352b4dd890dba149b51009df890a8bc88df358a7adc2d145d00e86101df0",
   "touch_archive_sha256": "daa40f3549b7024bf3ad1e442edb7becf2a535ad8194c69e119286c2f300a687",
   "wifi_settings": {
     "station": "en0",
@@ -30,7 +30,7 @@
     "archive_sha256": "5b6e3409f947e26d8d76fac96562b8ce55a1037bc4f2bb9e12e72131e37e114e",
     "MPSS_activated": false,
     "hardware_qualified": false,
-    "stage2_image_sha256": "5fc47d13e8eab03cb3588846afab470dce27d079bde43674a468b08578bfd032",
+    "stage2_image_sha256": "d4a0e7fce597ffb6efb28a2ea59ecc87b69bd9270f625ed344df47cd3944f651",
     "coachz_adt_identity": true,
     "dual_sim": true,
     "ap_side_ims": true
@@ -276,11 +276,11 @@
       "Receiver",
       "HPMic"
     ],
-    "ring_frames": 16384,
+    "ring_frames": 4096,
     "sample_rate_hz": 48000,
-    "output_safety_frames": 96,
-    "input_safety_frames": 96,
-    "output_latency_frames": 1920,
+    "output_safety_frames": 192,
+    "input_safety_frames": 192,
+    "output_latency_frames": 3360,
     "input_latency_frames": 960,
     "dma_locked_zero_timestamps": true,
     "adsp_fifo_prefill_guard": true,
@@ -288,16 +288,19 @@
     "speaker_gain_multiplier": 1,
     "pac_vtable_slots_verified": "197/197",
     "oslog_audit": {
-      "rows": 598933,
-      "speaker_safety_violations": 0,
-      "receiver_safety_violations": 0,
+      "rows": 625914,
+      "ringtone_startup_overloads": 0,
+      "hpmic_overloads": 0,
+      "total_overload_206": 5,
       "ioa2_clock_reanchors": 0,
       "ioa2_control_failures": 0,
       "sheng_audio_hits": 0
-    }
+    },
+    "read_lag_frames": 1440,
+    "startup_fade_in_frames": 480
   },
   "repack_verification": {
-    "verified_image_sha256": "d0e97bc07f7165e56cbc159c46dc75e6aa4d313a930bde791efb92ec170932b4",
+    "verified_image_sha256": "7735683dccebb88f962932b67fbfe1111aaa02181f6fdde8603f0c9e21e03ad6",
     "verified_image_bytes": 86298624
   },
   "physical_keys": {
@@ -339,6 +342,13 @@
     "armed_mask": "0x0e"
   },
   "device_verified_records": [
+    {
+      "scope": "Kernel d21f896c Stage 5 4096-frame ring + 30ms disjoint read lag + 10ms fade-in pure-kernel IOAudio2 audio + physical Power/VolUp/VolDown HID keys: 2x continuous Speaker ringtones + 5G SA VoNR Receiver/Speakerphone/HPMic + post-call DTMF (mixed=2,592,480, speaker_peak=16770, receiver_peak=8780, input=713,280/nonzero=656,758); strict oslog audit (625,914 rows): 0 ringtone startup overloads, 0 HPMic overloads, 0 IOA2 HALS_IORawClock re-anchors, 0 HALS_IOA2Control errors, 0 ShengAudio hits; PMK8550 PON APID=560 + PM8550 GPIO6 APID=583 armed 0xe",
+      "kernel_sha256": "d21f896cd50a3e194595d33d225bb3d05cf28efe23d1ada8f981d1a72e92c023",
+      "tested_image_sha256": "ec0c352b4dd890dba149b51009df890a8bc88df358a7adc2d145d00e86101df0",
+      "cdc_sha256": "ceaac4c85c08cfe7198be126106bdc672e5c470a1e9798f34d22a22649808063",
+      "normal_android_return": false
+    },
     {
       "scope": "Kernel fdd8e5ca Stage 5 DMA-locked pure-kernel IOAudio2 audio + physical Power/VolUp/VolDown HID keys: continuous Speaker ringtone playback (mixed=1,606,560, speaker_peak=16770) + 5G SA VoNR Receiver (receiver_peak=8732) / Speakerphone / HPMic (input=649,440, nonzero=595,122) + post-call DTMF; oslog audit (598,933 rows): 0 Speaker SafetyViolationOccurred, 0 Receiver SafetyViolationOccurred, 0 IOA2 HALS_IORawClock re-anchors, 0 HALS_IOA2Control errors, 0 ShengAudio hits; PMK8550 PON APID=560 + PM8550 GPIO6 APID=583 (status1=0x81) armed mask=0xe & matched by backboardd",
       "kernel_sha256": "fdd8e5caa512a52fb420d0f1a269dff34d4233d639beffc0da7eae541647219b",

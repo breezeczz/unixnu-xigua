@@ -101,7 +101,7 @@ uint64_t activeOutAnchor, activeInAnchor, outReadFrame, lastWriteDoneHost, prevW
 uint32_t activeOutEpoch, activeInEpoch;
 unsigned pacedWriteStreak, pacedReadStreak;
 uint64_t appOutFramesTotal, appInFramesTotal, appInNonzeroTotal;
-bool outputRunning, outDmaLatched, inDmaLatched, inputGraphTouched;
+bool outputRunning, outDmaLatched, outFadeInPending, inDmaLatched, inputGraphTouched;
 uint64_t lastInputProgress, lastOutputProgress;
 uint32_t appOutputPeak[2];
 struct AppOutputSlot { uint32_t peak, route; };
@@ -497,7 +497,7 @@ bool submitSilence() {
     appOutputSlots[index] = {0, __atomic_load_n(&g_xigua_ioa2_state.active_route, __ATOMIC_ACQUIRE)};
     slot.busy = 1; ++sent; ++inFlight; xigua_audio_pcm_stats[4] = sent; return true;
 }
-bool submitFromFrame(uint64_t startFrame) {
+bool submitFromFrame(uint64_t startFrame, bool fadeIn = false) {
     unsigned index = 0;
     while (index < kSlots && slots[index].busy) ++index;
     if (index == kSlots) return false;
@@ -536,6 +536,10 @@ bool submitFromFrame(uint64_t startFrame) {
         right = static_cast<int32_t>((int64_t(right) * volQ15) >> 15);
         left *= gainNum;
         right *= gainNum;
+        if (fadeIn) {
+            left = left * static_cast<int32_t>(i) / static_cast<int32_t>(kFrames);
+            right = right * static_cast<int32_t>(i) / static_cast<int32_t>(kFrames);
+        }
         if (left > limit) left = limit;
         else if (left < -limit) left = -limit;
         if (right > limit) right = limit;
@@ -655,6 +659,7 @@ bool startOutput(uint32_t route, uint32_t outEpoch) {
     if (!activeOutAnchor) activeOutAnchor = mach_absolute_time();
     outReadFrame = 0;
     outDmaLatched = false;
+    outFadeInPending = true;
     lastWriteDoneHost = 0;
     prevWriteDoneHost = 0;
     pacedWriteStreak = 0;
@@ -663,6 +668,20 @@ bool startOutput(uint32_t route, uint32_t outEpoch) {
     // Prime the ADSP DMA pipeline with silence so we never race CoreAudio's write cursor at startup.
     while (inFlight < kFlight) {if (!submitSilence()) return false;}
     if (xigua_audio_amp_start()) return false;
+    // Drain any WRITE_DONE packets that completed while xigua_audio_amp_start() ran,
+    // refill with silence, and reset pacing counters so pacedWriteStreak measures ONLY
+    // steady post-amp real-time ADSP DMA intervals.
+    {
+        ArAnswer reply;
+        while (answer(reply, 0)) {
+            if (reply.opcode == AR_OP_WRITE_DONE) completion(reply);
+            else if (reply.opcode == AR_OP_READ_DONE) captureCompletion(reply);
+        }
+        while (inFlight < kFlight) {if (!submitSilence()) return false;}
+        lastWriteDoneHost = 0;
+        prevWriteDoneHost = 0;
+        pacedWriteStreak = 0;
+    }
     outputRunning = true;
     lastOutputProgress = ms();
     ++xigua_audio_pcm_stats[26];
@@ -929,19 +948,23 @@ bool serveIOS() {
             if (!outDmaLatched) {
                 const uint64_t elapsed = framesSinceAt(activeOutAnchor, submitHost);
                 // Ignore the initial ADSP internal FIFO prefill burst (<7ms per completion)
-                // by submitting silence until 2 consecutive hardware-paced (>=7ms) completions arrive.
-                if (elapsed < kFrames || (pacedWriteStreak < 2 && elapsed < 9600)) {
+                // by submitting silence until 2 consecutive hardware-paced (>=7ms) completions arrive
+                // and at least 3 periods (1440 frames = 30ms) have elapsed.
+                if (elapsed < 3 * kFrames || (pacedWriteStreak < 2 && elapsed < 19200)) {
                     if (!submitSilence()) {playbackFailed = true; break;}
                     continue;
                 }
-                // Latch strictly behind CoreAudio's write cursor (which writes >= H + 96):
-                // we read [H - kFrames .. H) and report H = outReadFrame + kFrames.
-                outReadFrame = elapsed - kFrames;
+                // Read strictly 30ms..20ms behind H ([H - 1440 .. H - 960)) so even during
+                // Wrap 1 of the 24MHz-vs-19.2MHz HALS_IORawClock convergence (-819 frames max
+                // on a 4096-frame ring), our read window stays strictly behind CoreAudio's
+                // write cursor [H_coreaudio + 192 .. H_coreaudio + 1216) with zero unwritten zeroes!
+                outReadFrame = elapsed - 3 * kFrames;
                 outDmaLatched = true;
             }
-            if (!submitFromFrame(outReadFrame)) {playbackFailed = true; break;}
+            if (!submitFromFrame(outReadFrame, outFadeInPending)) {playbackFailed = true; break;}
+            outFadeInPending = false;
             outReadFrame += kFrames;
-            xigua_ioa2_on_output_dma(route, outReadFrame, submitHost);
+            xigua_ioa2_on_output_dma(route, outReadFrame + 2 * kFrames, submitHost);
         }
     }
     return quiesceOrdinaryIOS();

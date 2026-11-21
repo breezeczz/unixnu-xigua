@@ -796,13 +796,16 @@ extern "C" int xigua_ioa2_audio_publish(uint32_t initial_route) {
 
     const IOOptionBits opts = static_cast<IOOptionBits>(kIODirectionInOut) |
                               static_cast<IOOptionBits>(kIOMemoryKernelUserShared);
-    const size_t spkBytes = size_t(XIGUA_IOA2_RING_FRAMES) * 2 * sizeof(int16_t); // 65536
-    const size_t rcvBytes = size_t(XIGUA_IOA2_RING_FRAMES) * 1 * sizeof(int16_t); // 32768
-    const size_t micBytes = size_t(XIGUA_IOA2_RING_FRAMES) * 1 * sizeof(int16_t); // 32768
+    const size_t spkBytes = size_t(XIGUA_IOA2_RING_FRAMES) * 2 * sizeof(int16_t);
+    const size_t rcvBytes = size_t(XIGUA_IOA2_RING_FRAMES) * 1 * sizeof(int16_t);
+    const size_t micBytes = size_t(XIGUA_IOA2_RING_FRAMES) * 1 * sizeof(int16_t);
+    const size_t spkAlloc = spkBytes < PAGE_SIZE ? PAGE_SIZE : spkBytes;
+    const size_t rcvAlloc = rcvBytes < PAGE_SIZE ? PAGE_SIZE : rcvBytes;
+    const size_t micAlloc = micBytes < PAGE_SIZE ? PAGE_SIZE : micBytes;
 
-    gRingMems[0] = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, opts, spkBytes, PAGE_SIZE);
-    gRingMems[1] = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, opts, rcvBytes, PAGE_SIZE);
-    gRingMems[2] = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, opts, micBytes, PAGE_SIZE);
+    gRingMems[0] = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, opts, spkAlloc, PAGE_SIZE);
+    gRingMems[1] = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, opts, rcvAlloc, PAGE_SIZE);
+    gRingMems[2] = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, opts, micAlloc, PAGE_SIZE);
     if (!gRingMems[0] || !gRingMems[1] || !gRingMems[2]) {
         for (auto &m : gRingMems) OSSafeReleaseNULL(m);
         return ENOMEM;
@@ -815,9 +818,9 @@ extern "C" int xigua_ioa2_audio_publish(uint32_t initial_route) {
         for (auto &m : gRingMems) OSSafeReleaseNULL(m);
         return ENOMEM;
     }
-    memset(spkBuf, 0, spkBytes);
-    memset(rcvBuf, 0, rcvBytes);
-    memset(micBuf, 0, micBytes);
+    memset(spkBuf, 0, spkAlloc);
+    memset(rcvBuf, 0, rcvAlloc);
+    memset(micBuf, 0, micAlloc);
 
     g_xigua_ioa2_state.speaker_ring = spkBuf;
     g_xigua_ioa2_state.receiver_ring = rcvBuf;
