@@ -1,0 +1,28 @@
+schema_version = 2
+
+[board]
+name = "xigua"
+kit = "xigua"
+soc = "SM8550"
+soc_source = "sm8550"
+os_profile = "ios-27.0.1-24A446"
+description = "OnePlus Ace 2 Pro PJA110, isolated 16 KiB iOS 27 bring-up"
+# The initial profile permits a host kernel build through the lane builder.
+# Firmware, payload and partition operations need separate qualification.
+example = true
+
+[arch]
+page_size = 16384
+
+[components]
+include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot", "RamBlock"]
+
+[kernel]
+defconfig = "xigua_ios27_16k_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8550.config", "os:configs/ios.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/series"]
+archives = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace", "component:ArmDTPlatform", "component:ArmCpu", "build-libpthread-kernel.py", "component:RamBlock"]
+
+[device_tree]
+source = "device:dts/xigua.dts"
+include_dirs = ["soc:dts"]
