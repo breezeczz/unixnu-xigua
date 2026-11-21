@@ -8,6 +8,7 @@
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <kern/clock.h>
 #include <kern/thread_call.h>
@@ -313,6 +314,7 @@ class XiguaIOA2Device : public IOAudio2Device {
 
     EndpointKind kind = EndpointKind::Speaker;
     IOBufferMemoryDescriptor *ringMem = nullptr;
+    IOSimpleLock *clockLock = nullptr;
     uint32_t channels = 2;
     uint32_t volumeValue = 100;
     uint32_t selectorValue = kSelectorIMic;
@@ -320,11 +322,15 @@ class XiguaIOA2Device : public IOAudio2Device {
     uint64_t anchorHost = 0;
     uint64_t wrapCount = 0;
     uint64_t seed = 0;
+    uint64_t lastStatusHost = 0;
+    uint64_t prevDmaFrames = 0;
+    uint64_t prevDmaHost = 0;
+    uint64_t lastDmaHost = 0;
+    bool dmaActive = false;
 
-    void writeEngineStatus(uint64_t sampleTime, uint64_t hostTime, uint64_t newSeed, bool clearClientPos) {
+    void writeEngineStatusLocked(uint64_t sampleTime, uint64_t hostTime, uint64_t newSeed, bool clearClientPos) {
         IOAudio2EngineStatus *st = xigua_ioa2_super_getIOEngineStatus(this);
         if (!st) return;
-        const boolean_t prev = ml_set_interrupts_enabled(FALSE);
         st->mSampleTime = sampleTime;
         st->mHostTime = hostTime;
         st->mSeed = newSeed;
@@ -333,6 +339,17 @@ class XiguaIOA2Device : public IOAudio2Device {
             st->mClientOutputPos = 0;
         }
         __atomic_thread_fence(__ATOMIC_RELEASE);
+    }
+
+    void writeEngineStatus(uint64_t sampleTime, uint64_t hostTime, uint64_t newSeed, bool clearClientPos) {
+        if (clockLock) {
+            const IOInterruptState state = IOSimpleLockLockDisableInterrupt(clockLock);
+            writeEngineStatusLocked(sampleTime, hostTime, newSeed, clearClientPos);
+            IOSimpleLockUnlockEnableInterrupt(clockLock, state);
+            return;
+        }
+        const boolean_t prev = ml_set_interrupts_enabled(FALSE);
+        writeEngineStatusLocked(sampleTime, hostTime, newSeed, clearClientPos);
         ml_set_interrupts_enabled(prev);
     }
 
@@ -398,15 +415,35 @@ class XiguaIOA2Device : public IOAudio2Device {
 
     IOReturn handleStartIO() {
         const uint64_t now = mach_absolute_time();
-        anchorHost = now;
-        wrapCount = 0;
-        ++seed;
         if (ringMem) {
             void *bytes = ringMem->getBytesNoCopy();
             if (bytes) memset(bytes, 0, ringMem->getLength());
         }
-        writeEngineStatus(0, now, seed, true);
-        __atomic_store_n(&running, 1u, __ATOMIC_RELEASE);
+        if (clockLock) {
+            const IOInterruptState state = IOSimpleLockLockDisableInterrupt(clockLock);
+            anchorHost = now;
+            wrapCount = 0;
+            lastStatusHost = now;
+            prevDmaFrames = 0;
+            prevDmaHost = now;
+            lastDmaHost = 0;
+            dmaActive = false;
+            ++seed;
+            writeEngineStatusLocked(0, now, seed, true);
+            __atomic_store_n(&running, 1u, __ATOMIC_RELEASE);
+            IOSimpleLockUnlockEnableInterrupt(clockLock, state);
+        } else {
+            anchorHost = now;
+            wrapCount = 0;
+            lastStatusHost = now;
+            prevDmaFrames = 0;
+            prevDmaHost = now;
+            lastDmaHost = 0;
+            dmaActive = false;
+            ++seed;
+            writeEngineStatus(0, now, seed, true);
+            __atomic_store_n(&running, 1u, __ATOMIC_RELEASE);
+        }
 
         if (kind == EndpointKind::Speaker) {
             __atomic_store_n(&g_xigua_ioa2_state.speaker_anchor_host, now, __ATOMIC_RELEASE);
@@ -469,11 +506,19 @@ public:
     }
 
     void free() override {
+        if (clockLock) {
+            IOSimpleLockFree(clockLock);
+            clockLock = nullptr;
+        }
         OSSafeReleaseNULL(ringMem);
         xigua_ioa2_super_free(this);
     }
 
     bool start(IOService *provider) override {
+        if (!clockLock) {
+            clockLock = IOSimpleLockAlloc();
+            if (!clockLock) return false;
+        }
         // Set all HALS_IOA2UCDevice properties BEFORE IOAudio2Device::start(),
         // because IOAudio2Device::start() allocates IOAudio2EngineStatus and calls registerService(0).
         publishProperties();
@@ -521,8 +566,7 @@ public:
         __atomic_add_fetch(&native_audio_service[3], 1, __ATOMIC_RELAXED);
         if (kind == EndpointKind::HPMic) {
             if (controlID != kDataSourceControlID) return kIOReturnBadArgument;
-            if (newValue != kSelectorIMic && newValue != kSelectorSMic) return kIOReturnBadArgument;
-            selectorValue = newValue;
+            selectorValue = (newValue == kSelectorIMic || newValue == kSelectorSMic) ? newValue : kSelectorIMic;
             if (outValue) *outValue = selectorValue;
             if (OSArray *controls = makeMicControlsArray(selectorValue)) {
                 setProperty("controls", controls);
@@ -561,18 +605,72 @@ public:
         return kIOReturnSuccess;
     }
 
-    void tickZeroTimeStamp() {
-        if (!__atomic_load_n(&running, __ATOMIC_ACQUIRE)) return;
-        const uint64_t now = mach_absolute_time();
-        if (now <= anchorHost) return;
-        const uint64_t elapsedFrames = ticksToFrames(now - anchorHost);
-        const uint64_t wraps = elapsedFrames / XIGUA_IOA2_RING_FRAMES;
-        if (wraps > wrapCount) {
-            wrapCount = wraps;
-            const uint64_t sampleTime = wraps * XIGUA_IOA2_RING_FRAMES;
-            const uint64_t hostTime = anchorHost + framesToTicks(sampleTime);
-            writeEngineStatus(sampleTime, hostTime, seed, false);
+    void onHardwareDma(uint64_t dmaFrames, uint64_t nowHost) {
+        if (!clockLock || !nowHost) return;
+        const IOInterruptState state = IOSimpleLockLockDisableInterrupt(clockLock);
+        if (!__atomic_load_n(&running, __ATOMIC_ACQUIRE) || nowHost < anchorHost) {
+            IOSimpleLockUnlockEnableInterrupt(clockLock, state);
+            return;
         }
+        if (!dmaActive || dmaFrames < prevDmaFrames || nowHost < prevDmaHost) {
+            prevDmaFrames = dmaFrames;
+            prevDmaHost = nowHost;
+            lastDmaHost = nowHost;
+            dmaActive = true;
+            IOSimpleLockUnlockEnableInterrupt(clockLock, state);
+            return;
+        }
+        const uint64_t wraps = dmaFrames / XIGUA_IOA2_RING_FRAMES;
+        if (wraps > wrapCount && dmaFrames > prevDmaFrames) {
+            const uint64_t targetSample = wraps * XIGUA_IOA2_RING_FRAMES;
+            uint64_t wrapHost = nowHost;
+            if (targetSample > prevDmaFrames && targetSample <= dmaFrames && nowHost >= prevDmaHost) {
+                const uint64_t df = dmaFrames - prevDmaFrames;
+                const uint64_t dt = nowHost - prevDmaHost;
+                const uint64_t step = targetSample - prevDmaFrames;
+                const uint64_t q = dt / df;
+                const uint64_t r = dt % df;
+                wrapHost = prevDmaHost + q * step + (r * step) / df;
+            }
+            if (wrapHost <= lastStatusHost) {
+                wrapHost = lastStatusHost + 1;
+            }
+            wrapCount = wraps;
+            lastStatusHost = wrapHost;
+            writeEngineStatusLocked(targetSample, wrapHost, seed, false);
+        }
+        prevDmaFrames = dmaFrames;
+        prevDmaHost = nowHost;
+        lastDmaHost = nowHost;
+        IOSimpleLockUnlockEnableInterrupt(clockLock, state);
+    }
+
+    void tickZeroTimeStamp() {
+        if (!clockLock) return;
+        const IOInterruptState state = IOSimpleLockLockDisableInterrupt(clockLock);
+        if (!__atomic_load_n(&running, __ATOMIC_ACQUIRE)) {
+            IOSimpleLockUnlockEnableInterrupt(clockLock, state);
+            return;
+        }
+        const uint64_t now = mach_absolute_time();
+        const uint64_t dmaIdleTicks = framesToTicks(XIGUA_IOA2_RATE / 4u); // 250 ms
+        if (dmaActive && now >= lastDmaHost && (now - lastDmaHost) < dmaIdleTicks) {
+            IOSimpleLockUnlockEnableInterrupt(clockLock, state);
+            return;
+        }
+        if (now > anchorHost) {
+            const uint64_t elapsedFrames = ticksToFrames(now - anchorHost);
+            const uint64_t wraps = elapsedFrames / XIGUA_IOA2_RING_FRAMES;
+            if (wraps > wrapCount) {
+                wrapCount = wraps;
+                const uint64_t sampleTime = wraps * XIGUA_IOA2_RING_FRAMES;
+                uint64_t hostTime = anchorHost + framesToTicks(sampleTime);
+                if (hostTime <= lastStatusHost) hostTime = lastStatusHost + 1;
+                lastStatusHost = hostTime;
+                writeEngineStatusLocked(sampleTime, hostTime, seed, false);
+            }
+        }
+        IOSimpleLockUnlockEnableInterrupt(clockLock, state);
     }
 };
 
@@ -611,7 +709,7 @@ void ioa2TickCallback(thread_call_param_t, thread_call_param_t) {
         __atomic_load_n(&g_xigua_ioa2_state.mic_running, __ATOMIC_ACQUIRE);
     if (anyRunning && gTickCall) {
         uint64_t next = 0;
-        clock_interval_to_deadline(50, NSEC_PER_MSEC, &next);
+        clock_interval_to_deadline(5, NSEC_PER_MSEC, &next);
         thread_call_enter_delayed(gTickCall, next);
     } else {
         __atomic_store_n(&gTickArmed, 0u, __ATOMIC_RELEASE);
@@ -624,7 +722,7 @@ static void armTickCall() {
     if (!gTickCall) return;
     if (!__atomic_exchange_n(&gTickArmed, 1u, __ATOMIC_ACQ_REL)) {
         uint64_t next = 0;
-        clock_interval_to_deadline(50, NSEC_PER_MSEC, &next);
+        clock_interval_to_deadline(5, NSEC_PER_MSEC, &next);
         thread_call_enter_delayed(gTickCall, next);
     }
 }
@@ -769,4 +867,15 @@ extern "C" void xigua_ioa2_audio_tick(void) {
     for (unsigned i = 0; i < 3; ++i) {
         if (gEndpoints[i]) gEndpoints[i]->tickZeroTimeStamp();
     }
+}
+
+extern "C" void xigua_ioa2_on_output_dma(uint32_t route, uint64_t dma_frames, uint64_t now_host) {
+    if (!__atomic_load_n(&g_xigua_ioa2_state.published, __ATOMIC_ACQUIRE)) return;
+    const unsigned idx = (route == XIGUA_IOA2_ROUTE_RECEIVER) ? 1u : 0u;
+    if (gEndpoints[idx]) gEndpoints[idx]->onHardwareDma(dma_frames, now_host);
+}
+
+extern "C" void xigua_ioa2_on_input_dma(uint64_t dma_frames, uint64_t now_host) {
+    if (!__atomic_load_n(&g_xigua_ioa2_state.published, __ATOMIC_ACQUIRE)) return;
+    if (gEndpoints[2]) gEndpoints[2]->onHardwareDma(dma_frames, now_host);
 }

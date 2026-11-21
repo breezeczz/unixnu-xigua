@@ -65,7 +65,7 @@ struct Window {IOMemoryMap *map; uintptr_t va; uint64_t pa; uint32_t bytes;};
 Window smmu, buffer;
 ShengAdspChannel *channel;
 IOSimpleLock *queueLock;
-struct Message {uint32_t bytes; uint8_t data[kMessage];} queue[kQueue];
+struct Message {uint32_t bytes; uint64_t rx_host; uint8_t data[kMessage];} queue[kQueue];
 uint32_t head, count, token, handle, up, disconnected, overflow;
 XiguaAmdbLoad voiceAmdbLoadResult;
 uint32_t voiceAmdbLoadToken, voiceAmdbLoadMid;
@@ -95,24 +95,26 @@ struct CaptureSlot {
 CaptureSlot captureSlots[kCaptureSlots];
 uint64_t captureAsked, captureRead, capturePosition;
 bool inputRunning, inputStopping;
-void captureCompletion(const ArAnswer &);
+void captureCompletion(const ArAnswer &, uint64_t rxHost = 0);
 uint32_t serving, serviceStop;
-uint64_t activeOutAnchor, activeInAnchor, nextPeriod, runFirst;
+uint64_t activeOutAnchor, activeInAnchor, outReadFrame, lastWriteDoneHost, prevWriteDoneHost, prevReadDoneHost;
 uint32_t activeOutEpoch, activeInEpoch;
+unsigned pacedWriteStreak, pacedReadStreak;
 uint64_t appOutFramesTotal, appInFramesTotal, appInNonzeroTotal;
-bool outputRunning, inputGraphTouched;
+bool outputRunning, outDmaLatched, inDmaLatched, inputGraphTouched;
 uint64_t lastInputProgress, lastOutputProgress;
-int64_t steadyLead;
 uint32_t appOutputPeak[2];
 struct AppOutputSlot { uint32_t peak, route; };
 AppOutputSlot appOutputSlots[kSlots];
-uint64_t framesSince(uint64_t anchor) {
-    const uint64_t now = mach_absolute_time();
+uint64_t framesSinceAt(uint64_t anchor, uint64_t now) {
     if (!anchor || now <= anchor) return 0;
     uint64_t ns = 0;
     absolutetime_to_nanoseconds(now - anchor, &ns);
     return ns / NSEC_PER_SEC * XIGUA_IOA2_RATE +
         (ns % NSEC_PER_SEC) * XIGUA_IOA2_RATE / NSEC_PER_SEC;
+}
+uint64_t framesSince(uint64_t anchor) {
+    return framesSinceAt(anchor, mach_absolute_time());
 }
 
 bool acousticSelected()
@@ -282,12 +284,13 @@ void state(void *, int ready) {
     __atomic_store_n(&up, ready ? 1u : 0u, __ATOMIC_RELEASE);
 }
 void receive(void *, const uint8_t *data, uint32_t bytes) {
+    const uint64_t rxHost = mach_absolute_time();
     IOSimpleLockLock(queueLock);
     if (bytes > kMessage || count == kQueue) __atomic_store_n(&overflow, 1u, __ATOMIC_RELEASE);
-    else {Message &m = queue[(head + count) % kQueue]; m.bytes = bytes; memcpy(m.data, data, bytes); ++count;}
+    else {Message &m = queue[(head + count) % kQueue]; m.bytes = bytes; m.rx_host = rxHost; memcpy(m.data, data, bytes); ++count;}
     IOSimpleLockUnlock(queueLock);
 }
-bool answer(ArAnswer &a, uint32_t timeout) {
+bool answer(ArAnswer &a, uint32_t timeout, uint64_t *rxHost = nullptr) {
     const uint64_t end = ms() + timeout;
     do {
         Message m = {};
@@ -330,6 +333,7 @@ bool answer(ArAnswer &a, uint32_t timeout) {
 #endif
             if (ar_parse(m.data,m.bytes,&a)==ArBad) {xigua_audio_pcm_stats[6]++;continue;}
             xigua_audio_pcm_stats[2]++; xigua_audio_pcm_stats[12] = (int32_t)a.opcode;
+            if (rxHost) *rxHost = m.rx_host;
             return true;
         }
         if (!timeout || shuttingDown()) return false;
@@ -452,62 +456,13 @@ bool submit(uint64_t period, bool test = true) {
     unsigned index = 0;
     while (index < kSlots && slots[index].busy) ++index;
     if (index == kSlots) return false;
-#if XIGUA_AUDIO_SERVICE
-    uint32_t peak = 0;
-    const uint32_t route = test ? 0 : __atomic_load_n(&g_xigua_ioa2_state.active_route, __ATOMIC_ACQUIRE);
-    const bool isReceiver = (route == XIGUA_IOA2_ROUTE_RECEIVER);
-    const uint32_t volRaw = isReceiver
-        ? __atomic_load_n(&g_xigua_ioa2_state.receiver_volume, __ATOMIC_RELAXED)
-        : __atomic_load_n(&g_xigua_ioa2_state.speaker_volume, __ATOMIC_RELAXED);
-    const int32_t volQ15 = static_cast<int32_t>(xigua_ioa2_volume_q15(volRaw));
-    int16_t *const ring = isReceiver ? g_xigua_ioa2_state.receiver_ring : g_xigua_ioa2_state.speaker_ring;
-    // VoiceProcessor applies ~-20 dB downlink software volume at 50% call volume,
-    // and xiguaNxpReceiver runs TFA9874 in DCA=0 follower earpiece mode with
-    // hardware attenuation. Boost receiver 4x (+12 dB, clamped to full scale)
-    // and pass speaker at unity 1x (clamped to +/-24576, -2.5 dBFS ceiling).
-    const int32_t gainNum = isReceiver ? 4 : 1;
-    const int32_t limit = isReceiver ? 32767 : 24576;
-#endif
     for (unsigned i = 0; i < kFrames; ++i) {
         const uint64_t frame = period * kFrames + i;
         int32_t left = period < 100 ? sine[frame % 64] / static_cast<int32_t>(diagnosticToneDivisor) : 0;
         if (period == 0) left = left * (int32_t)i / (int32_t)kFrames;
         if (period == 99) left = left * (int32_t)(kFrames - 1 - i) / (int32_t)kFrames;
         int32_t right = left;
-#if XIGUA_AUDIO_SERVICE
-        if (!test) {
-            if (ring) {
-                const uint32_t slotIdx = static_cast<uint32_t>(frame % XIGUA_IOA2_RING_FRAMES);
-                if (isReceiver) {
-                    const int16_t mono = __atomic_load_n(&ring[slotIdx], __ATOMIC_RELAXED);
-                    __atomic_store_n(&ring[slotIdx], int16_t(0), __ATOMIC_RELAXED);
-                    left = right = mono;
-                } else {
-                    const uint32_t at = slotIdx * 2u;
-                    left = __atomic_load_n(&ring[at], __ATOMIC_RELAXED);
-                    right = __atomic_load_n(&ring[at + 1u], __ATOMIC_RELAXED);
-                    __atomic_store_n(&ring[at], int16_t(0), __ATOMIC_RELAXED);
-                    __atomic_store_n(&ring[at + 1u], int16_t(0), __ATOMIC_RELAXED);
-                }
-            } else {
-                left = right = 0;
-            }
-            left = static_cast<int32_t>((int64_t(left) * volQ15) >> 15);
-            right = static_cast<int32_t>((int64_t(right) * volQ15) >> 15);
-            left *= gainNum;
-            right *= gainNum;
-            if (left > limit) left = limit;
-            else if (left < -limit) left = -limit;
-            if (right > limit) right = limit;
-            else if (right < -limit) right = -limit;
-            const uint32_t a = left < 0 ? -left : left;
-            const uint32_t b = right < 0 ? -right : right;
-            if (a > peak) peak = a;
-            if (b > peak) peak = b;
-        }
-#else
         (void)test;
-#endif
         uint64_t stereo = (uint32_t)xigua_pcm_expand((int16_t)left) |
                           ((uint64_t)(uint32_t)xigua_pcm_expand((int16_t)right) << 32);
         if (!dmaWord(index * kBytes + i * 8, stereo, true)) return false;
@@ -522,10 +477,85 @@ bool submit(uint64_t period, bool test = true) {
     uint8_t b[GPR_MAX_PACKET];
     if (!send(b, ar_write(b, sizeof b, kPort, slot.token, slot.address, handle, kBytes))) return false;
 #if XIGUA_AUDIO_SERVICE
-    appOutputSlots[index] = {peak, route};
+    appOutputSlots[index] = {0, 0};
 #endif
     slot.busy = 1; ++sent; ++inFlight; xigua_audio_pcm_stats[4] = sent; return true;
 }
+#if XIGUA_AUDIO_SERVICE
+bool submitSilence() {
+    unsigned index = 0;
+    while (index < kSlots && slots[index].busy) ++index;
+    if (index == kSlots) return false;
+    for (unsigned i = 0; i < kFrames; ++i) {
+        uint64_t zero = 0;
+        if (!dmaWord(index * kBytes + i * 8, zero, true)) return false;
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    XiguaPcmSlot &slot = slots[index]; slot.token = ++token; slot.address = dspAddress + index * kBytes;
+    uint8_t b[GPR_MAX_PACKET];
+    if (!send(b, ar_write(b, sizeof b, kPort, slot.token, slot.address, handle, kBytes))) return false;
+    appOutputSlots[index] = {0, __atomic_load_n(&g_xigua_ioa2_state.active_route, __ATOMIC_ACQUIRE)};
+    slot.busy = 1; ++sent; ++inFlight; xigua_audio_pcm_stats[4] = sent; return true;
+}
+bool submitFromFrame(uint64_t startFrame) {
+    unsigned index = 0;
+    while (index < kSlots && slots[index].busy) ++index;
+    if (index == kSlots) return false;
+    uint32_t peak = 0;
+    const uint32_t route = __atomic_load_n(&g_xigua_ioa2_state.active_route, __ATOMIC_ACQUIRE);
+    const bool isReceiver = (route == XIGUA_IOA2_ROUTE_RECEIVER);
+    const uint32_t volRaw = isReceiver
+        ? __atomic_load_n(&g_xigua_ioa2_state.receiver_volume, __ATOMIC_RELAXED)
+        : __atomic_load_n(&g_xigua_ioa2_state.speaker_volume, __ATOMIC_RELAXED);
+    const int32_t volQ15 = static_cast<int32_t>(xigua_ioa2_volume_q15(volRaw));
+    int16_t *const ring = isReceiver ? g_xigua_ioa2_state.receiver_ring : g_xigua_ioa2_state.speaker_ring;
+    // VoiceProcessor applies ~-20 dB downlink software volume at 50% call volume,
+    // and xiguaNxpReceiver runs TFA9874 in DCA=0 follower earpiece mode with
+    // hardware attenuation. Boost receiver 4x (+12 dB, clamped to full scale)
+    // and pass speaker at unity 1x (clamped to +/-24576, -2.5 dBFS ceiling).
+    const int32_t gainNum = isReceiver ? 4 : 1;
+    const int32_t limit = isReceiver ? 32767 : 24576;
+    for (unsigned i = 0; i < kFrames; ++i) {
+        const uint64_t frame = startFrame + i;
+        int32_t left = 0, right = 0;
+        if (ring) {
+            const uint32_t slotIdx = static_cast<uint32_t>(frame % XIGUA_IOA2_RING_FRAMES);
+            if (isReceiver) {
+                const int16_t mono = __atomic_load_n(&ring[slotIdx], __ATOMIC_RELAXED);
+                __atomic_store_n(&ring[slotIdx], int16_t(0), __ATOMIC_RELAXED);
+                left = right = mono;
+            } else {
+                const uint32_t at = slotIdx * 2u;
+                left = __atomic_load_n(&ring[at], __ATOMIC_RELAXED);
+                right = __atomic_load_n(&ring[at + 1u], __ATOMIC_RELAXED);
+                __atomic_store_n(&ring[at], int16_t(0), __ATOMIC_RELAXED);
+                __atomic_store_n(&ring[at + 1u], int16_t(0), __ATOMIC_RELAXED);
+            }
+        }
+        left = static_cast<int32_t>((int64_t(left) * volQ15) >> 15);
+        right = static_cast<int32_t>((int64_t(right) * volQ15) >> 15);
+        left *= gainNum;
+        right *= gainNum;
+        if (left > limit) left = limit;
+        else if (left < -limit) left = -limit;
+        if (right > limit) right = limit;
+        else if (right < -limit) right = -limit;
+        const uint32_t a = left < 0 ? -left : left;
+        const uint32_t b = right < 0 ? -right : right;
+        if (a > peak) peak = a;
+        if (b > peak) peak = b;
+        uint64_t stereo = (uint32_t)xigua_pcm_expand((int16_t)left) |
+                          ((uint64_t)(uint32_t)xigua_pcm_expand((int16_t)right) << 32);
+        if (!dmaWord(index * kBytes + i * 8, stereo, true)) return false;
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+    XiguaPcmSlot &slot = slots[index]; slot.token = ++token; slot.address = dspAddress + index * kBytes;
+    uint8_t b[GPR_MAX_PACKET];
+    if (!send(b, ar_write(b, sizeof b, kPort, slot.token, slot.address, handle, kBytes))) return false;
+    appOutputSlots[index] = {peak, route};
+    slot.busy = 1; ++sent; ++inFlight; xigua_audio_pcm_stats[4] = sent; return true;
+}
+#endif
 bool drain() {
     /* The firmware API echoes the token and names the final rendering module.
      * Render status1 means rendered; status2 is dropped, not a basic result. */
@@ -623,12 +653,15 @@ bool startOutput(uint32_t route, uint32_t outEpoch) {
         ? __atomic_load_n(&g_xigua_ioa2_state.receiver_anchor_host, __ATOMIC_ACQUIRE)
         : __atomic_load_n(&g_xigua_ioa2_state.speaker_anchor_host, __ATOMIC_ACQUIRE);
     if (!activeOutAnchor) activeOutAnchor = mach_absolute_time();
-    nextPeriod = (framesSince(activeOutAnchor) + kFrames - 1) / kFrames;
-    runFirst = returned;
-    steadyLead = 0;
+    outReadFrame = 0;
+    outDmaLatched = false;
+    lastWriteDoneHost = 0;
+    prevWriteDoneHost = 0;
+    pacedWriteStreak = 0;
     if (!graph(AR_OP_GRAPH_PREPARE, AR_SG_SPEAKER) || !graph(AR_OP_GRAPH_PREPARE, AR_SG_PLAY) ||
         !graph(AR_OP_GRAPH_START, AR_SG_SPEAKER) || !graph(AR_OP_GRAPH_START, AR_SG_PLAY)) return false;
-    while (inFlight < kFlight) {if (!submit(nextPeriod, false)) return false; ++nextPeriod;}
+    // Prime the ADSP DMA pipeline with silence so we never race CoreAudio's write cursor at startup.
+    while (inFlight < kFlight) {if (!submitSilence()) return false;}
     if (xigua_audio_amp_start()) return false;
     outputRunning = true;
     lastOutputProgress = ms();
@@ -649,7 +682,7 @@ bool submitCapture()
     return true;
 }
 
-void captureCompletion(const ArAnswer &a)
+void captureCompletion(const ArAnswer &a, uint64_t rxHost)
 {
     if (a.src_port != AR_IID_CAP_SHMEM || a.handle != handle) return;
     for (uint64_t i = captureRead; i < captureAsked; ++i) {
@@ -665,34 +698,57 @@ void captureCompletion(const ArAnswer &a)
         slot.complete = true;
         break;
     }
+    const uint64_t doneHost = rxHost ? rxHost : mach_absolute_time();
+    bool wroteAny = false;
     while (captureRead < captureAsked) {
         auto &slot = captureSlots[captureRead % kCaptureSlots];
         if (!slot.complete) break;
         if (inputRunning && !inputStopping) {
-            __asm__ volatile("dmb oshld" ::: "memory");
-            int16_t *const micRing = g_xigua_ioa2_state.mic_ring;
-            uint32_t byte = static_cast<uint32_t>(slot.address - dspAddress) + slot.offset;
-            const uint32_t end = byte + slot.bytes;
-            uint64_t word = 0;
-            uint64_t nonzero = 0;
-            for (const uint32_t first = byte; byte < end; byte += sizeof(int16_t)) {
-                if ((byte == first || !(byte & 7)) && !dmaWord(byte & ~7u, word, false)) {
-                    playbackFailed = true;
-                    return;
+            const uint32_t slotFrames = slot.bytes / sizeof(int16_t);
+            if (!inDmaLatched) {
+                if (prevReadDoneHost && doneHost > prevReadDoneHost) {
+                    uint64_t dtNs = 0;
+                    absolutetime_to_nanoseconds(doneHost - prevReadDoneHost, &dtNs);
+                    if (dtNs >= 7000000ULL) ++pacedReadStreak;
+                    else pacedReadStreak = 0;
                 }
-                const auto sample = static_cast<int16_t>(word >> ((byte & 7) * 8));
-                if (sample != 0) ++nonzero;
-                if (micRing) {
-                    __atomic_store_n(&micRing[capturePosition % XIGUA_IOA2_RING_FRAMES], sample, __ATOMIC_RELAXED);
+                prevReadDoneHost = doneHost;
+                const uint64_t elapsed = framesSinceAt(activeInAnchor, doneHost);
+                if (pacedReadStreak >= 1 || elapsed >= 4800) {
+                    capturePosition = elapsed >= slotFrames ? (elapsed - slotFrames) : 0;
+                    inDmaLatched = true;
                 }
-                ++capturePosition;
             }
-            __atomic_add_fetch(&appInFramesTotal, slot.bytes / sizeof(int16_t), __ATOMIC_RELAXED);
-            if (nonzero) __atomic_add_fetch(&appInNonzeroTotal, nonzero, __ATOMIC_RELAXED);
+            if (inDmaLatched) {
+                __asm__ volatile("dmb oshld" ::: "memory");
+                int16_t *const micRing = g_xigua_ioa2_state.mic_ring;
+                uint32_t byte = static_cast<uint32_t>(slot.address - dspAddress) + slot.offset;
+                const uint32_t end = byte + slot.bytes;
+                uint64_t word = 0;
+                uint64_t nonzero = 0;
+                for (const uint32_t first = byte; byte < end; byte += sizeof(int16_t)) {
+                    if ((byte == first || !(byte & 7)) && !dmaWord(byte & ~7u, word, false)) {
+                        playbackFailed = true;
+                        return;
+                    }
+                    const auto sample = static_cast<int16_t>(word >> ((byte & 7) * 8));
+                    if (sample != 0) ++nonzero;
+                    if (micRing) {
+                        __atomic_store_n(&micRing[capturePosition % XIGUA_IOA2_RING_FRAMES], sample, __ATOMIC_RELAXED);
+                    }
+                    ++capturePosition;
+                }
+                wroteAny = true;
+                __atomic_add_fetch(&appInFramesTotal, slotFrames, __ATOMIC_RELAXED);
+                if (nonzero) __atomic_add_fetch(&appInNonzeroTotal, nonzero, __ATOMIC_RELAXED);
+            }
         }
         ++captureRead;
         lastInputProgress = ms();
         if (!progress()) return;
+    }
+    if (wroteAny && inputRunning && !inputStopping) {
+        xigua_ioa2_on_input_dma(capturePosition, doneHost);
     }
 }
 
@@ -711,6 +767,9 @@ bool startInput(uint32_t inEpoch)
         return false;
     if (xigua27_mic_hardware_unmute()) return false;
     capturePosition = framesSince(activeInAnchor);
+    inDmaLatched = false;
+    prevReadDoneHost = 0;
+    pacedReadStreak = 0;
     inputRunning = true;
     lastInputProgress = ms();
     return true;
@@ -840,30 +899,49 @@ bool serveIOS() {
             if (!submitCapture()) playbackFailed = true;
         }
         ArAnswer a;
-        const bool received = answer(a, 5);
+        uint64_t rxHost = 0;
+        const bool received = answer(a, 5, &rxHost);
         xigua_ioa2_audio_tick();
-        if (received && a.opcode == AR_OP_READ_DONE) captureCompletion(a);
+        if (received && a.opcode == AR_OP_READ_DONE) captureCompletion(a, rxHost);
         else if (received && a.opcode == AR_OP_WRITE_DONE) {
             const unsigned before = returned;
             completion(a);
             if (returned != before && outputRunning) {
                 ++xigua_audio_pcm_stats[28];
                 __atomic_add_fetch(&appOutFramesTotal, kFrames, __ATOMIC_RELAXED);
-                const uint64_t elapsed = framesSince(activeOutAnchor);
-                const int64_t lead = (int64_t)(nextPeriod * kFrames) - (int64_t)elapsed;
-                if (returned - runFirst == 2 * kFlight) steadyLead = lead;
-                else if (returned - runFirst > 2 * kFlight && (lead - steadyLead > 3 * (int64_t)kFrames || lead - steadyLead < -3 * (int64_t)kFrames)) {
-                    const int64_t aligned = (int64_t)elapsed + steadyLead + kFrames / 2;
-                    if (aligned >= 0) nextPeriod = (uint64_t)aligned / kFrames;
-                    ++xigua_audio_pcm_stats[29];
+                const uint64_t doneHost = rxHost ? rxHost : mach_absolute_time();
+                if (!outDmaLatched && prevWriteDoneHost && doneHost > prevWriteDoneHost) {
+                    uint64_t dtNs = 0;
+                    absolutetime_to_nanoseconds(doneHost - prevWriteDoneHost, &dtNs);
+                    if (dtNs >= 7000000ULL) ++pacedWriteStreak;
+                    else pacedWriteStreak = 0;
                 }
+                prevWriteDoneHost = doneHost;
+                lastWriteDoneHost = doneHost;
             }
         }
         /* A completed bounded idle poll proves the owner thread is alive.
          * With outstanding DMA, only matching DSP completions/acks count. */
         if (!outputRunning && !inFlight && !inputRunning && captureAsked == captureRead && !progress()) break;
         while (outputRunning && !playbackFailed && inFlight < kFlight) {
-            if (!submit(nextPeriod, false)) {playbackFailed = true; break;} ++nextPeriod;
+            const uint64_t submitHost = (inFlight + 1 == kFlight && lastWriteDoneHost)
+                ? lastWriteDoneHost : mach_absolute_time();
+            if (!outDmaLatched) {
+                const uint64_t elapsed = framesSinceAt(activeOutAnchor, submitHost);
+                // Ignore the initial ADSP internal FIFO prefill burst (<7ms per completion)
+                // by submitting silence until 2 consecutive hardware-paced (>=7ms) completions arrive.
+                if (elapsed < kFrames || (pacedWriteStreak < 2 && elapsed < 9600)) {
+                    if (!submitSilence()) {playbackFailed = true; break;}
+                    continue;
+                }
+                // Latch strictly behind CoreAudio's write cursor (which writes >= H + 96):
+                // we read [H - kFrames .. H) and report H = outReadFrame + kFrames.
+                outReadFrame = elapsed - kFrames;
+                outDmaLatched = true;
+            }
+            if (!submitFromFrame(outReadFrame)) {playbackFailed = true; break;}
+            outReadFrame += kFrames;
+            xigua_ioa2_on_output_dma(route, outReadFrame, submitHost);
         }
     }
     return quiesceOrdinaryIOS();

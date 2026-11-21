@@ -10,10 +10,10 @@ extern "C" {
 enum {
     XIGUA_IOA2_RATE = 48000u,
     XIGUA_IOA2_RING_FRAMES = 16384u,
-    XIGUA_IOA2_OUT_LATENCY_FRAMES = 2880u,
-    XIGUA_IOA2_OUT_SAFETY_FRAMES = 3840u,
+    XIGUA_IOA2_OUT_LATENCY_FRAMES = 1920u,
+    XIGUA_IOA2_OUT_SAFETY_FRAMES = 96u,
     XIGUA_IOA2_IN_LATENCY_FRAMES = 960u,
-    XIGUA_IOA2_IN_SAFETY_FRAMES = 1920u,
+    XIGUA_IOA2_IN_SAFETY_FRAMES = 96u,
     XIGUA_IOA2_ROUTE_SPEAKER = 1u,
     XIGUA_IOA2_ROUTE_RECEIVER = 2u,
 };
@@ -50,6 +50,8 @@ extern struct XiguaIOA2SharedState g_xigua_ioa2_state;
 int xigua_ioa2_audio_publish(uint32_t initial_route);
 void xigua_ioa2_audio_withdraw(void);
 void xigua_ioa2_audio_tick(void);
+void xigua_ioa2_on_output_dma(uint32_t route, uint64_t dma_frames, uint64_t now_host);
+void xigua_ioa2_on_input_dma(uint64_t dma_frames, uint64_t now_host);
 
 // Volume scale in Q15 (0..32768) for 0..100 integer control value (-36 dB..0 dB squared curve, 0=mute).
 uint32_t xigua_ioa2_volume_q15(uint32_t vol_0_100);
