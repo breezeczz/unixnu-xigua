@@ -9,11 +9,11 @@ extern "C" {
 
 enum {
     XIGUA_IOA2_RATE = 48000u,
-    XIGUA_IOA2_RING_FRAMES = 4096u,
-    XIGUA_IOA2_OUT_LATENCY_FRAMES = 3360u,   // 3*480 read lag + 4*480 ADSP flight = 70ms
-    XIGUA_IOA2_OUT_SAFETY_FRAMES = 192u,     // 4.0ms safety offset (positive io_cycle_budget for >=256f cycles)
+    XIGUA_IOA2_RING_FRAMES = 4096u,          // Exact 16KB page (4096*4), power-of-2, safe for 2x1024 CoreAudio write-ahead + 3-wrap slewed ZTS -> 0 overloads, 0 wrap collisions
+    XIGUA_IOA2_OUT_LATENCY_FRAMES = 3360u,   // 1440 steady read lag + 4*480 ADSP flight = 70.0ms
+    XIGUA_IOA2_OUT_SAFETY_FRAMES = 144u,     // 3.0ms safety offset
     XIGUA_IOA2_IN_LATENCY_FRAMES = 960u,
-    XIGUA_IOA2_IN_SAFETY_FRAMES = 192u,
+    XIGUA_IOA2_IN_SAFETY_FRAMES = 144u,
     XIGUA_IOA2_ROUTE_SPEAKER = 1u,
     XIGUA_IOA2_ROUTE_RECEIVER = 2u,
 };
@@ -52,6 +52,7 @@ void xigua_ioa2_audio_withdraw(void);
 void xigua_ioa2_audio_tick(void);
 void xigua_ioa2_on_output_dma(uint32_t route, uint64_t dma_frames, uint64_t now_host);
 void xigua_ioa2_on_input_dma(uint64_t dma_frames, uint64_t now_host);
+uint64_t xigua_ioa2_client_output_pos(uint32_t route);
 
 // Volume scale in Q15 (0..32768) for 0..100 integer control value (-36 dB..0 dB squared curve, 0=mute).
 uint32_t xigua_ioa2_volume_q15(uint32_t vol_0_100);

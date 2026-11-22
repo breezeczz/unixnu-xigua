@@ -101,7 +101,8 @@ uint64_t activeOutAnchor, activeInAnchor, outReadFrame, lastWriteDoneHost, prevW
 uint32_t activeOutEpoch, activeInEpoch;
 unsigned pacedWriteStreak, pacedReadStreak;
 uint64_t appOutFramesTotal, appInFramesTotal, appInNonzeroTotal;
-bool outputRunning, outDmaLatched, outFadeInPending, inDmaLatched, inputGraphTouched;
+constexpr uint32_t kOutReadLagFrames = 2720; // 56.7ms initial lag -> absorbs 1280-frame ZTS slew -> 1440 (30.0ms) steady lag on 4096 (16KB) ring
+bool outputRunning, outDmaLatched, outFadeInPending, outFadeOutPending, outIdleSilence, inDmaLatched, inputGraphTouched;
 uint64_t lastInputProgress, lastOutputProgress;
 uint32_t appOutputPeak[2];
 struct AppOutputSlot { uint32_t peak, route; };
@@ -497,7 +498,7 @@ bool submitSilence() {
     appOutputSlots[index] = {0, __atomic_load_n(&g_xigua_ioa2_state.active_route, __ATOMIC_ACQUIRE)};
     slot.busy = 1; ++sent; ++inFlight; xigua_audio_pcm_stats[4] = sent; return true;
 }
-bool submitFromFrame(uint64_t startFrame, bool fadeIn = false) {
+bool submitFromFrame(uint64_t startFrame, bool fadeIn = false, bool fadeOut = false) {
     unsigned index = 0;
     while (index < kSlots && slots[index].busy) ++index;
     if (index == kSlots) return false;
@@ -539,6 +540,10 @@ bool submitFromFrame(uint64_t startFrame, bool fadeIn = false) {
         if (fadeIn) {
             left = left * static_cast<int32_t>(i) / static_cast<int32_t>(kFrames);
             right = right * static_cast<int32_t>(i) / static_cast<int32_t>(kFrames);
+        } else if (fadeOut) {
+            const int32_t rem = static_cast<int32_t>(kFrames - 1u - i);
+            left = left * rem / static_cast<int32_t>(kFrames);
+            right = right * rem / static_cast<int32_t>(kFrames);
         }
         if (left > limit) left = limit;
         else if (left < -limit) left = -limit;
@@ -660,6 +665,8 @@ bool startOutput(uint32_t route, uint32_t outEpoch) {
     outReadFrame = 0;
     outDmaLatched = false;
     outFadeInPending = true;
+    outFadeOutPending = false;
+    outIdleSilence = false;
     lastWriteDoneHost = 0;
     prevWriteDoneHost = 0;
     pacedWriteStreak = 0;
@@ -894,12 +901,28 @@ bool serveIOS() {
         const uint32_t inEpoch = __atomic_load_n(&g_xigua_ioa2_state.input_epoch, __ATOMIC_ACQUIRE);
         if (outputRequested) {
             stopAt = 0;
+            outFadeOutPending = false;
+            outIdleSilence = false;
             if (outputRunning && outEpoch != activeOutEpoch) {
-                if (!stopOutput()) {playbackFailed = true; break;}
+                // Warm restart on the same route: keep the ADSP graph and TFA9874 amps
+                // smoothly powered on (zero amp DC pop!), re-latch onto the new startIO anchor.
+                activeOutEpoch = outEpoch;
+                activeOutAnchor = (route == XIGUA_IOA2_ROUTE_RECEIVER)
+                    ? __atomic_load_n(&g_xigua_ioa2_state.receiver_anchor_host, __ATOMIC_ACQUIRE)
+                    : __atomic_load_n(&g_xigua_ioa2_state.speaker_anchor_host, __ATOMIC_ACQUIRE);
+                if (!activeOutAnchor) activeOutAnchor = mach_absolute_time();
+                outReadFrame = 0;
+                outDmaLatched = false;
+                outFadeInPending = true;
+                pacedWriteStreak = 2; // ADSP FIFO is already full and hardware-paced.
             }
             if (!outputRunning && !startOutput(route, outEpoch)) {playbackFailed = true; break;}
         } else if (outputRunning) {
-            if (!stopAt) stopAt = ms() + 200;
+            if (!stopAt) {
+                stopAt = ms() + 2500; // Keep TFA9874 amps warm for 2.5s between sounds (zero on/off pop).
+                if (outDmaLatched && !outIdleSilence) outFadeOutPending = true;
+                else outIdleSilence = true;
+            }
             if (ms() >= stopAt && !stopOutput()) {playbackFailed = true; break;}
         }
         if (inputRequested) {
@@ -943,28 +966,39 @@ bool serveIOS() {
          * With outstanding DMA, only matching DSP completions/acks count. */
         if (!outputRunning && !inFlight && !inputRunning && captureAsked == captureRead && !progress()) break;
         while (outputRunning && !playbackFailed && inFlight < kFlight) {
+            if (!outputRequested) {
+                if (outFadeOutPending && outDmaLatched) {
+                    if (!submitFromFrame(outReadFrame, false, true)) {playbackFailed = true; break;}
+                    outReadFrame += kFrames;
+                    outFadeOutPending = false;
+                    outIdleSilence = true;
+                } else {
+                    if (!submitSilence()) {playbackFailed = true; break;}
+                }
+                continue;
+            }
             const uint64_t submitHost = (inFlight + 1 == kFlight && lastWriteDoneHost)
                 ? lastWriteDoneHost : mach_absolute_time();
             if (!outDmaLatched) {
                 const uint64_t elapsed = framesSinceAt(activeOutAnchor, submitHost);
                 // Ignore the initial ADSP internal FIFO prefill burst (<7ms per completion)
                 // by submitting silence until 2 consecutive hardware-paced (>=7ms) completions arrive
-                // and at least 3 periods (1440 frames = 30ms) have elapsed.
-                if (elapsed < 3 * kFrames || (pacedWriteStreak < 2 && elapsed < 19200)) {
+                // and at least kOutReadLagFrames (640 frames = 13.3ms) have elapsed.
+                if (elapsed < kOutReadLagFrames || (pacedWriteStreak < 2 && elapsed < 19200)) {
                     if (!submitSilence()) {playbackFailed = true; break;}
                     continue;
                 }
-                // Read strictly 30ms..20ms behind H ([H - 1440 .. H - 960)) so even during
-                // Wrap 1 of the 24MHz-vs-19.2MHz HALS_IORawClock convergence (-819 frames max
-                // on a 4096-frame ring), our read window stays strictly behind CoreAudio's
-                // write cursor [H_coreaudio + 192 .. H_coreaudio + 1216) with zero unwritten zeroes!
-                outReadFrame = elapsed - 3 * kFrames;
+                // Latch outReadFrame = elapsed - 2720 (56.7ms initial lag). As the 3-wrap slewed ZTS
+                // absorbs 1280 frames (26.7ms) of 24MHz->19.2MHz convergence, steady-state lag lands at
+                // 1440 frames (30.0ms) on the exact 16KB (4096-frame) ring — identical steady-state
+                // geometry to proven-clean d21f896c, safe for both 1x and 2x 1024-frame write-ahead!
+                outReadFrame = elapsed - kOutReadLagFrames;
                 outDmaLatched = true;
             }
-            if (!submitFromFrame(outReadFrame, outFadeInPending)) {playbackFailed = true; break;}
+            if (!submitFromFrame(outReadFrame, outFadeInPending, false)) {playbackFailed = true; break;}
             outFadeInPending = false;
             outReadFrame += kFrames;
-            xigua_ioa2_on_output_dma(route, outReadFrame + 2 * kFrames, submitHost);
+            xigua_ioa2_on_output_dma(route, outReadFrame + (kOutReadLagFrames - kFrames), submitHost);
         }
     }
     return quiesceOrdinaryIOS();
@@ -1521,10 +1555,13 @@ extern "C" void xigua_audio_service_counters(uint64_t *played, uint64_t *capture
 extern "C" void xigua_audio_report_app_io(const char *phase)
 {
     if (!__atomic_load_n(&g_xigua_ioa2_state.published, __ATOMIC_ACQUIRE)) return;
-    char line[256];
+    const uint32_t route = __atomic_load_n(&g_xigua_ioa2_state.active_route, __ATOMIC_ACQUIRE);
+    const uint64_t clientOut = xigua_ioa2_client_output_pos(route);
+    const uint64_t rd = __atomic_load_n(&outReadFrame, __ATOMIC_RELAXED);
+    char line[288];
     const int n = snprintf(line, sizeof(line),
         "XIGUA27 audio: app %s mixed=%llu speaker_peak=%u receiver_peak=%u "
-        "input=%llu input_nonzero=%llu ioa2=spk:%u,rcvr:%u,mic:%u,ctrl:%u gain=rx4_spk1\n",
+        "input=%llu input_nonzero=%llu ioa2=spk:%u,rcvr:%u,mic:%u,ctrl:%u cpos=%llu rd=%llu gap=%lld gain=rx4_spk1\n",
         phase,
         (unsigned long long)__atomic_load_n(&appOutFramesTotal, __ATOMIC_RELAXED),
         __atomic_load_n(&appOutputPeak[0], __ATOMIC_RELAXED),
@@ -1534,7 +1571,9 @@ extern "C" void xigua_audio_report_app_io(const char *phase)
         __atomic_load_n(&g_xigua_ioa2_state.speaker_starts, __ATOMIC_RELAXED),
         __atomic_load_n(&g_xigua_ioa2_state.receiver_starts, __ATOMIC_RELAXED),
         __atomic_load_n(&g_xigua_ioa2_state.mic_starts, __ATOMIC_RELAXED),
-        __atomic_load_n(&g_xigua_ioa2_state.control_sets, __ATOMIC_RELAXED));
+        __atomic_load_n(&g_xigua_ioa2_state.control_sets, __ATOMIC_RELAXED),
+        (unsigned long long)clientOut, (unsigned long long)rd,
+        static_cast<long long>(clientOut - rd));
     if (n > 0 && static_cast<size_t>(n) < sizeof(line)) vermeer_debug_append(line, n);
 }
 #endif

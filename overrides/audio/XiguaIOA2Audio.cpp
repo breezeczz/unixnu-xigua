@@ -605,6 +605,24 @@ public:
         return kIOReturnSuccess;
     }
 
+    // CoreAudio.framework (24A446) hardcodes Apple Silicon's 24.0 MHz (500 ticks/frame @ 48 kHz)
+    // in HALS_IOClock::Reset (0x229d1c3d8), while SM8550 CNTVCT_EL0 ticks at 19.2 MHz (400 ticks/frame).
+    // Slewing the first 3 zero-timestamp wraps smoothly (470 -> 440 -> 415 -> 400 ticks/frame)
+    // prevents HALS_IOClock's 12-sample moving average from jumping >1 IO cycle on Wrap 2,
+    // while absorbing the 1280-frame (26.7ms) cumulative startup offset cleanly inside the 4096-frame (16KB) ring.
+    // From Wrap 4 onward, wraps advance by exact XIGUA_IOA2_RING_FRAMES (4096) hardware DMA frames!
+    static uint64_t slewTargetHwFrames(uint64_t wrap) {
+        static constexpr uint64_t kCumExtra[3] = { 716u, 1126u, 1280u }; // +716 (470tpf), +410 (440tpf), +154 (415tpf)
+        if (wrap == 0) return 0;
+        const uint64_t extra = (wrap <= 3u) ? kCumExtra[wrap - 1u] : kCumExtra[2];
+        return wrap * XIGUA_IOA2_RING_FRAMES + extra;
+    }
+
+    uint64_t clientOutputPos() const {
+        IOAudio2EngineStatus *st = xigua_ioa2_super_getIOEngineStatus(this);
+        return st ? __atomic_load_n(&st->mClientOutputPos, __ATOMIC_ACQUIRE) : 0;
+    }
+
     void onHardwareDma(uint64_t dmaFrames, uint64_t nowHost) {
         if (!clockLock || !nowHost) return;
         const IOInterruptState state = IOSimpleLockLockDisableInterrupt(clockLock);
@@ -620,18 +638,24 @@ public:
             IOSimpleLockUnlockEnableInterrupt(clockLock, state);
             return;
         }
-        const uint64_t wraps = dmaFrames / XIGUA_IOA2_RING_FRAMES;
-        if (wraps > wrapCount && dmaFrames > prevDmaFrames) {
+        const uint64_t nextWrap = wrapCount + 1u;
+        if (dmaFrames >= slewTargetHwFrames(nextWrap) && dmaFrames > prevDmaFrames) {
+            uint64_t wraps = nextWrap;
+            while (dmaFrames >= slewTargetHwFrames(wraps + 1u)) {
+                ++wraps;
+            }
+            const uint64_t targetHw = slewTargetHwFrames(wraps);
             const uint64_t targetSample = wraps * XIGUA_IOA2_RING_FRAMES;
             uint64_t wrapHost = nowHost;
-            if (targetSample > prevDmaFrames && targetSample <= dmaFrames && nowHost >= prevDmaHost) {
+            if (targetHw > prevDmaFrames && targetHw <= dmaFrames && nowHost >= prevDmaHost) {
                 const uint64_t df = dmaFrames - prevDmaFrames;
                 const uint64_t dt = nowHost - prevDmaHost;
-                const uint64_t step = targetSample - prevDmaFrames;
+                const uint64_t step = targetHw - prevDmaFrames;
                 const uint64_t q = dt / df;
                 const uint64_t r = dt % df;
                 wrapHost = prevDmaHost + q * step + (r * step) / df;
             }
+            if (wrapHost > nowHost) wrapHost = nowHost;
             if (wrapHost <= lastStatusHost) {
                 wrapHost = lastStatusHost + 1;
             }
@@ -660,11 +684,16 @@ public:
         }
         if (now > anchorHost) {
             const uint64_t elapsedFrames = ticksToFrames(now - anchorHost);
-            const uint64_t wraps = elapsedFrames / XIGUA_IOA2_RING_FRAMES;
+            uint64_t wraps = wrapCount;
+            while (elapsedFrames >= slewTargetHwFrames(wraps + 1u)) {
+                ++wraps;
+            }
             if (wraps > wrapCount) {
                 wrapCount = wraps;
                 const uint64_t sampleTime = wraps * XIGUA_IOA2_RING_FRAMES;
-                uint64_t hostTime = anchorHost + framesToTicks(sampleTime);
+                const uint64_t hwFrames = slewTargetHwFrames(wraps);
+                uint64_t hostTime = anchorHost + framesToTicks(hwFrames);
+                if (hostTime > now) hostTime = now;
                 if (hostTime <= lastStatusHost) hostTime = lastStatusHost + 1;
                 lastStatusHost = hostTime;
                 writeEngineStatusLocked(sampleTime, hostTime, seed, false);
@@ -881,4 +910,10 @@ extern "C" void xigua_ioa2_on_output_dma(uint32_t route, uint64_t dma_frames, ui
 extern "C" void xigua_ioa2_on_input_dma(uint64_t dma_frames, uint64_t now_host) {
     if (!__atomic_load_n(&g_xigua_ioa2_state.published, __ATOMIC_ACQUIRE)) return;
     if (gEndpoints[2]) gEndpoints[2]->onHardwareDma(dma_frames, now_host);
+}
+
+extern "C" uint64_t xigua_ioa2_client_output_pos(uint32_t route) {
+    if (!__atomic_load_n(&g_xigua_ioa2_state.published, __ATOMIC_ACQUIRE)) return 0;
+    const unsigned idx = (route == XIGUA_IOA2_ROUTE_RECEIVER) ? 1u : 0u;
+    return gEndpoints[idx] ? gEndpoints[idx]->clientOutputPos() : 0;
 }
