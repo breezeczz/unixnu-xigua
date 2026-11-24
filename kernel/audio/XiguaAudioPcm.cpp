@@ -1561,7 +1561,7 @@ extern "C" void xigua_audio_report_app_io(const char *phase)
     char line[288];
     const int n = snprintf(line, sizeof(line),
         "XIGUA27 audio: app %s mixed=%llu speaker_peak=%u receiver_peak=%u "
-        "input=%llu input_nonzero=%llu ioa2=spk:%u,rcvr:%u,mic:%u,ctrl:%u cpos=%llu rd=%llu gap=%lld gain=rx4_spk1\n",
+        "input=%llu input_nonzero=%llu ioa2=spk:%u,rcvr:%u,mic:%u,act:%u,env:%u,apk:%u,ctrl:%u cpos=%llu rd=%llu gap=%lld gain=rx4_spk1\n",
         phase,
         (unsigned long long)__atomic_load_n(&appOutFramesTotal, __ATOMIC_RELAXED),
         __atomic_load_n(&appOutputPeak[0], __ATOMIC_RELAXED),
@@ -1571,6 +1571,9 @@ extern "C" void xigua_audio_report_app_io(const char *phase)
         __atomic_load_n(&g_xigua_ioa2_state.speaker_starts, __ATOMIC_RELAXED),
         __atomic_load_n(&g_xigua_ioa2_state.receiver_starts, __ATOMIC_RELAXED),
         __atomic_load_n(&g_xigua_ioa2_state.mic_starts, __ATOMIC_RELAXED),
+        __atomic_load_n(&g_xigua_ioa2_state.actuator_starts, __ATOMIC_RELAXED),
+        __atomic_load_n(&g_xigua_ioa2_state.actuator_envelopes, __ATOMIC_RELAXED),
+        __atomic_load_n(&g_xigua_ioa2_state.actuator_peak, __ATOMIC_RELAXED),
         __atomic_load_n(&g_xigua_ioa2_state.control_sets, __ATOMIC_RELAXED),
         (unsigned long long)clientOut, (unsigned long long)rd,
         static_cast<long long>(clientOut - rd));

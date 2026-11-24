@@ -56,6 +56,11 @@ typedef int (*XiguaHapticsRefill)(void *context, uint8_t *samples, unsigned capa
 int xigua27_haptics_play_stream(const uint8_t *samples, unsigned count,
     XiguaHapticsRefill refill, void *context);
 int xigua27_haptics_check_hardware(void);
+int xigua27_haptics_start_service(void);
+void xigua27_haptics_enqueue_sample(uint8_t amplitude);
+void xigua27_haptics_cancel(void);
+void xigua27_haptics_reset_cancel(void);
+extern int xigua27_haptics_audio_ready;
 
 #ifdef __cplusplus
 }

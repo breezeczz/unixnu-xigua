@@ -1,11 +1,72 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 // Included by the late-registered block-device translation unit. This is
 // one complete GPT disk over the bounded ROM window, not the entire UFS LUN.
+static void
+rom_set_solid_state(IOService *service)
+{
+    if (!service) return;
+    OSDictionary *chars = OSDictionary::withCapacity(1);
+    OSString *ssd = OSString::withCStringNoCopy("Solid State");
+    if (chars && ssd && chars->setObject("Medium Type", ssd)) {
+        service->setProperty("Device Characteristics", chars);
+    }
+    OSSafeReleaseNULL(ssd);
+    OSSafeReleaseNULL(chars);
+}
+
+// Lock-free pool of reusable 256 KiB bounce buffers matching XP_DATA_MAX to avoid per-I/O heap churn.
+namespace {
+constexpr unsigned kRomBounceSlots = 8;
+constexpr size_t kRomBounceBytes = 64u * X27_ROM_BLOCK_BYTES; // 256 KiB == XP_DATA_MAX
+uint8_t *gRomBouncePool[kRomBounceSlots];
+uint32_t gRomBounceBusy[kRomBounceSlots];
+uint32_t gRomBounceReady;
+
+void rom_bounce_init()
+{
+    uint32_t zero = 0;
+    if (!__atomic_compare_exchange_n(&gRomBounceReady, &zero, 1u, false,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+    for (unsigned i = 0; i < kRomBounceSlots; ++i) {
+        gRomBouncePool[i] = static_cast<uint8_t *>(IOMallocData(kRomBounceBytes));
+    }
+    __atomic_store_n(&gRomBounceReady, 2u, __ATOMIC_RELEASE);
+}
+
+void *rom_bounce_acquire(size_t bytes, int &slotOut)
+{
+    slotOut = -1;
+    if (bytes <= kRomBounceBytes && __atomic_load_n(&gRomBounceReady, __ATOMIC_ACQUIRE) == 2u) {
+        for (unsigned i = 0; i < kRomBounceSlots; ++i) {
+            uint32_t freeFlag = 0;
+            if (gRomBouncePool[i] &&
+                __atomic_compare_exchange_n(&gRomBounceBusy[i], &freeFlag, 1u, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+                slotOut = int(i);
+                return gRomBouncePool[i];
+            }
+        }
+    }
+    return IOMallocData(bytes);
+}
+
+void rom_bounce_release(void *ptr, size_t bytes, int slot)
+{
+    if (slot >= 0 && unsigned(slot) < kRomBounceSlots) {
+        __atomic_store_n(&gRomBounceBusy[slot], 0u, __ATOMIC_RELEASE);
+    } else if (ptr) {
+        IOFreeData(ptr, bytes);
+    }
+}
+} // namespace
+
 class XiguaUfs27RomBlock : public IOBlockStorageDevice {
     OSDeclareDefaultStructors(XiguaUfs27RomBlock)
 public:
     bool start(IOService *provider) override {
         if (!xigua27_ufs_rom_data_ready() || !IOBlockStorageDevice::start(provider)) return false;
+        rom_bounce_init();
+        rom_set_solid_state(this);
         registerService();
         return true;
     }
@@ -51,10 +112,12 @@ XiguaUfs27RomBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, U
     // Refuse the entire request before copying if any block escapes Data.
     if (write && (!xigua27_ufs_rom_data_ready() || !x27_ufs_rom_contains_data(block, count)))
         return kIOReturnNotWritable;
-    const uint32_t max = write ? X27_ROM_MAX_WRITE_BLOCKS : X27_ROM_MAX_IO_BLOCKS;
+    const uint32_t max = write ? X27_ROM_MAX_WRITE_BLOCKS : 64u;
     const uint32_t capacity = count < max ? uint32_t(count) : max;
     auto *sample = rom_io_begin(block, count, write);
-    void *bounce = IOMallocData(capacity * X27_ROM_BLOCK_BYTES);
+    const size_t bounceBytes = size_t(capacity) * X27_ROM_BLOCK_BYTES;
+    int bounceSlot = -1;
+    void *bounce = rom_bounce_acquire(bounceBytes, bounceSlot);
     if (!bounce) {
         rom_io_end(sample, kIOReturnNoMemory, 0);
         return kIOReturnNoMemory;
@@ -77,7 +140,7 @@ XiguaUfs27RomBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, U
         at += batch;
         copied += bytes;
     }
-    IOFreeData(bounce, capacity * X27_ROM_BLOCK_BYTES);
+    rom_bounce_release(bounce, bounceBytes, bounceSlot);
     rom_io_end(sample, result, copied);
     completion->action(completion->target, completion->parameter, result, copied);
     return kIOReturnSuccess;

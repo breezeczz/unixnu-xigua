@@ -4,6 +4,7 @@
 // discovers and drives all three physical endpoints directly with ZERO userspace HAL plugins.
 
 #include "OriginalIOAudio2ABI.h"
+#include "XiguaHapticsAudio.h"
 #include "XiguaIOA2Audio.h"
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
@@ -21,6 +22,7 @@
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
 #include <machine/machine_routines.h>
+#include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/systm.h>
 
@@ -45,6 +47,7 @@ enum class EndpointKind : uint32_t {
     Speaker = 0,
     Receiver = 1,
     HPMic = 2,
+    Actuator = 3,
 };
 
 constexpr uint32_t kStreamID = 1u;
@@ -67,6 +70,7 @@ constexpr uint32_t kTerminalMicrophone = fourcc('m', 'i', 'c', 'r');
 constexpr uint32_t kPortSpeaker = fourcc('p', 's', 'p', 'k');
 constexpr uint32_t kPortReceiver = fourcc('p', 'r', 'e', 'c');
 constexpr uint32_t kPortMicBottom = fourcc('p', 'm', 'b', 'i');
+constexpr uint32_t kPortActuator = fourcc('p', 'a', 'c', 't');
 constexpr uint32_t kClassLevel = fourcc('l', 'e', 'v', 'l');
 constexpr uint32_t kClassVolume = fourcc('v', 'l', 'm', 'e');
 constexpr uint32_t kClassSelector = fourcc('s', 'l', 'c', 't');
@@ -327,6 +331,10 @@ class XiguaIOA2Device : public IOAudio2Device {
     uint64_t prevDmaHost = 0;
     uint64_t lastDmaHost = 0;
     bool dmaActive = false;
+    uint64_t actuatorReadPos = 0;
+    uint32_t actuatorBucketFrames = 0;
+    uint32_t actuatorBucketPeak = 0;
+    bool actuatorTrailing = false;
 
     void writeEngineStatusLocked(uint64_t sampleTime, uint64_t hostTime, uint64_t newSeed, bool clearClientPos) {
         IOAudio2EngineStatus *st = xigua_ioa2_super_getIOEngineStatus(this);
@@ -355,14 +363,19 @@ class XiguaIOA2Device : public IOAudio2Device {
 
     void publishProperties() {
         const char *uid = kind == EndpointKind::Speaker ? "Speaker" :
-                          kind == EndpointKind::Receiver ? "Receiver" : "HPMic";
+                          kind == EndpointKind::Receiver ? "Receiver" :
+                          kind == EndpointKind::HPMic ? "HPMic" : "Actuator";
         const char *name = kind == EndpointKind::Speaker ? "Speaker" :
-                           kind == EndpointKind::Receiver ? "Receiver" : "Microphone";
+                           kind == EndpointKind::Receiver ? "Receiver" :
+                           kind == EndpointKind::HPMic ? "Microphone" : "Actuator";
         const bool isInput = (kind == EndpointKind::HPMic);
+        const bool isActuator = (kind == EndpointKind::Actuator);
         const uint32_t terminal = kind == EndpointKind::Speaker ? kTerminalSpeaker :
-                                  kind == EndpointKind::Receiver ? kTerminalReceiver : kTerminalMicrophone;
+                                  kind == EndpointKind::Receiver ? kTerminalReceiver :
+                                  kind == EndpointKind::HPMic ? kTerminalMicrophone : kTerminalSpeaker;
         const uint32_t portType = kind == EndpointKind::Speaker ? kPortSpeaker :
-                                  kind == EndpointKind::Receiver ? kPortReceiver : kPortMicBottom;
+                                  kind == EndpointKind::Receiver ? kPortReceiver :
+                                  kind == EndpointKind::HPMic ? kPortMicBottom : kPortActuator;
 
         setProperty("device UID", uid);
         setProperty("device name", name);
@@ -376,12 +389,15 @@ class XiguaIOA2Device : public IOAudio2Device {
         if (isInput) {
             setProperty("input latency", uint32_t(XIGUA_IOA2_IN_LATENCY_FRAMES), 32);
             setProperty("input safety offset", uint32_t(XIGUA_IOA2_IN_SAFETY_FRAMES), 32);
+        } else if (isActuator) {
+            setProperty("output latency", uint32_t(XIGUA_IOA2_ACTUATOR_LATENCY_FRAMES), 32);
+            setProperty("output safety offset", uint32_t(XIGUA_IOA2_ACTUATOR_SAFETY_FRAMES), 32);
         } else {
             setProperty("output latency", uint32_t(XIGUA_IOA2_OUT_LATENCY_FRAMES), 32);
             setProperty("output safety offset", uint32_t(XIGUA_IOA2_OUT_SAFETY_FRAMES), 32);
         }
 
-        // Expose custom property 'ptyp' ('pspk' / 'prec' / 'pmbi') for VirtualAudio port classification.
+        // Expose custom property 'ptyp' ('pspk' / 'prec' / 'pmbi' / 'pact') for VirtualAudio port classification.
         if (OSData *ptypData = OSData::withBytes(&portType, sizeof(portType))) {
             setProperty("ptyp", ptypData);
             ptypData->release();
@@ -406,10 +422,12 @@ class XiguaIOA2Device : public IOAudio2Device {
             setProperty(isInput ? "input streams" : "output streams", streams);
             streams->release();
         }
-        if (OSArray *controls = isInput ? makeMicControlsArray(selectorValue)
-                                        : makeVolumeControlsArray(volumeValue)) {
-            setProperty("controls", controls);
-            controls->release();
+        if (!isActuator) {
+            if (OSArray *controls = isInput ? makeMicControlsArray(selectorValue)
+                                            : makeVolumeControlsArray(volumeValue)) {
+                setProperty("controls", controls);
+                controls->release();
+            }
         }
     }
 
@@ -428,6 +446,10 @@ class XiguaIOA2Device : public IOAudio2Device {
             prevDmaHost = now;
             lastDmaHost = 0;
             dmaActive = false;
+            actuatorReadPos = 0;
+            actuatorBucketFrames = 0;
+            actuatorBucketPeak = 0;
+            actuatorTrailing = false;
             ++seed;
             writeEngineStatusLocked(0, now, seed, true);
             __atomic_store_n(&running, 1u, __ATOMIC_RELEASE);
@@ -440,6 +462,10 @@ class XiguaIOA2Device : public IOAudio2Device {
             prevDmaHost = now;
             lastDmaHost = 0;
             dmaActive = false;
+            actuatorReadPos = 0;
+            actuatorBucketFrames = 0;
+            actuatorBucketPeak = 0;
+            actuatorTrailing = false;
             ++seed;
             writeEngineStatus(0, now, seed, true);
             __atomic_store_n(&running, 1u, __ATOMIC_RELEASE);
@@ -461,13 +487,21 @@ class XiguaIOA2Device : public IOAudio2Device {
             __atomic_add_fetch(&g_xigua_ioa2_state.receiver_starts, 1u, __ATOMIC_RELAXED);
             printf("XIGUA27 ioa2: startIO Receiver starts=%u\n",
                    __atomic_load_n(&g_xigua_ioa2_state.receiver_starts, __ATOMIC_RELAXED));
-        } else {
+        } else if (kind == EndpointKind::HPMic) {
             __atomic_store_n(&g_xigua_ioa2_state.mic_anchor_host, now, __ATOMIC_RELEASE);
             __atomic_store_n(&g_xigua_ioa2_state.mic_running, 1u, __ATOMIC_RELEASE);
             __atomic_add_fetch(&g_xigua_ioa2_state.input_epoch, 1u, __ATOMIC_ACQ_REL);
             __atomic_add_fetch(&g_xigua_ioa2_state.mic_starts, 1u, __ATOMIC_RELAXED);
             printf("XIGUA27 ioa2: startIO HPMic starts=%u\n",
                    __atomic_load_n(&g_xigua_ioa2_state.mic_starts, __ATOMIC_RELAXED));
+        } else {
+            __atomic_store_n(&g_xigua_ioa2_state.actuator_anchor_host, now, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_xigua_ioa2_state.actuator_running, 1u, __ATOMIC_RELEASE);
+            const uint32_t starts = __atomic_add_fetch(&g_xigua_ioa2_state.actuator_starts, 1u, __ATOMIC_RELAXED);
+            xigua27_haptics_reset_cancel();
+            if (starts <= 5u || (starts % 20u) == 0u) {
+                printf("XIGUA27 ioa2: startIO Actuator starts=%u\n", starts);
+            }
         }
         __atomic_add_fetch(&native_audio_service[1], 1, __ATOMIC_RELAXED);
         armTickCall();
@@ -490,9 +524,18 @@ class XiguaIOA2Device : public IOAudio2Device {
                 __atomic_add_fetch(&g_xigua_ioa2_state.output_epoch, 1u, __ATOMIC_ACQ_REL);
             }
             printf("XIGUA27 ioa2: stopIO Receiver\n");
-        } else {
+        } else if (kind == EndpointKind::HPMic) {
             __atomic_store_n(&g_xigua_ioa2_state.mic_running, 0u, __ATOMIC_RELEASE);
             printf("XIGUA27 ioa2: stopIO HPMic\n");
+        } else {
+            __atomic_store_n(&g_xigua_ioa2_state.actuator_running, 0u, __ATOMIC_RELEASE);
+            xigua27_haptics_cancel();
+            const uint32_t starts = __atomic_load_n(&g_xigua_ioa2_state.actuator_starts, __ATOMIC_RELAXED);
+            if (starts <= 5u || (starts % 20u) == 0u) {
+                printf("XIGUA27 ioa2: stopIO Actuator env=%u peak=%u\n",
+                       __atomic_load_n(&g_xigua_ioa2_state.actuator_envelopes, __ATOMIC_RELAXED),
+                       __atomic_load_n(&g_xigua_ioa2_state.actuator_peak, __ATOMIC_RELAXED));
+            }
         }
         return kIOReturnSuccess;
     }
@@ -564,6 +607,9 @@ public:
     IOReturn setControlValue(uint32_t controlID, uint32_t newValue, uint32_t *outValue) override {
         __atomic_add_fetch(&g_xigua_ioa2_state.control_sets, 1u, __ATOMIC_RELAXED);
         __atomic_add_fetch(&native_audio_service[3], 1, __ATOMIC_RELAXED);
+        if (kind == EndpointKind::Actuator) {
+            return kIOReturnBadArgument;
+        }
         if (kind == EndpointKind::HPMic) {
             if (controlID != kDataSourceControlID) return kIOReturnBadArgument;
             selectorValue = (newValue == kSelectorIMic || newValue == kSelectorSMic) ? newValue : kSelectorIMic;
@@ -616,6 +662,88 @@ public:
         if (wrap == 0) return 0;
         const uint64_t extra = (wrap <= 3u) ? kCumExtra[wrap - 1u] : kCumExtra[2];
         return wrap * XIGUA_IOA2_RING_FRAMES + extra;
+    }
+
+    // Piecewise-linear inverse of slewTargetHwFrames for real-time Actuator ring consumption.
+    static uint64_t slewHwToSampleFrames(uint64_t hwFrames) {
+        constexpr uint64_t w1 = XIGUA_IOA2_RING_FRAMES + 716u;          // 4812
+        constexpr uint64_t w2 = 2u * XIGUA_IOA2_RING_FRAMES + 1126u;    // 9318
+        constexpr uint64_t w3 = 3u * XIGUA_IOA2_RING_FRAMES + 1280u;    // 13568
+        if (hwFrames < w1) {
+            return (hwFrames * XIGUA_IOA2_RING_FRAMES) / w1;
+        }
+        if (hwFrames < w2) {
+            return XIGUA_IOA2_RING_FRAMES + ((hwFrames - w1) * XIGUA_IOA2_RING_FRAMES) / (w2 - w1);
+        }
+        if (hwFrames < w3) {
+            return 2u * XIGUA_IOA2_RING_FRAMES + ((hwFrames - w2) * XIGUA_IOA2_RING_FRAMES) / (w3 - w2);
+        }
+        return hwFrames - 1280u;
+    }
+
+    void consumeActuatorRing() {
+        if (kind != EndpointKind::Actuator || !ringMem || !__atomic_load_n(&running, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+        const uint64_t now = mach_absolute_time();
+        const uint64_t anchor = __atomic_load_n(&g_xigua_ioa2_state.actuator_anchor_host, __ATOMIC_ACQUIRE);
+        if (now <= anchor) return;
+        const uint64_t elapsedHw = ticksToFrames(now - anchor);
+        uint64_t targetPos = slewHwToSampleFrames(elapsedHw);
+        const uint64_t cpos = clientOutputPos();
+        if (cpos > targetPos && (cpos - targetPos) <= XIGUA_IOA2_ACTUATOR_SAFETY_FRAMES) {
+            targetPos = cpos;
+        }
+        if (targetPos <= actuatorReadPos) return;
+        if (targetPos - actuatorReadPos > XIGUA_IOA2_RING_FRAMES) {
+            actuatorReadPos = targetPos - XIGUA_IOA2_RING_FRAMES;
+            actuatorBucketFrames = 0;
+            actuatorBucketPeak = 0;
+        }
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        auto *ring = static_cast<int16_t *>(ringMem->getBytesNoCopy());
+        if (!ring) return;
+
+        uint8_t emit[16];
+        unsigned emitCount = 0;
+        uint32_t maxPeakSeen = __atomic_load_n(&g_xigua_ioa2_state.actuator_peak, __ATOMIC_RELAXED);
+
+        while (actuatorReadPos < targetPos) {
+            const uint32_t slot = static_cast<uint32_t>(actuatorReadPos & (XIGUA_IOA2_RING_FRAMES - 1u));
+            const int16_t sample = ring[slot];
+            ring[slot] = 0;
+            ++actuatorReadPos;
+
+            const uint32_t mag = sample < 0 ? static_cast<uint32_t>(-static_cast<int32_t>(sample))
+                                            : static_cast<uint32_t>(sample);
+            if (mag > actuatorBucketPeak) actuatorBucketPeak = mag;
+            if (++actuatorBucketFrames >= XIGUA_IOA2_ACTUATOR_BUCKET_FRAMES) {
+                if (actuatorBucketPeak > maxPeakSeen) {
+                    maxPeakSeen = actuatorBucketPeak;
+                    __atomic_store_n(&g_xigua_ioa2_state.actuator_peak, maxPeakSeen, __ATOMIC_RELAXED);
+                }
+                uint8_t amp = 0;
+                if (actuatorBucketPeak >= 128u) {
+                    amp = actuatorBucketPeak >= 32767u
+                              ? 127u
+                              : static_cast<uint8_t>((actuatorBucketPeak * 127u + 16384u) / 32767u);
+                    if (amp == 0) amp = 1u;
+                }
+                if (amp > 0) {
+                    if (emitCount < sizeof(emit)) emit[emitCount++] = amp;
+                    actuatorTrailing = true;
+                    __atomic_add_fetch(&g_xigua_ioa2_state.actuator_envelopes, 1u, __ATOMIC_RELAXED);
+                } else if (actuatorTrailing) {
+                    if (emitCount < sizeof(emit)) emit[emitCount++] = 0;
+                    actuatorTrailing = false;
+                }
+                actuatorBucketFrames = 0;
+                actuatorBucketPeak = 0;
+            }
+        }
+        for (unsigned i = 0; i < emitCount; ++i) {
+            xigua27_haptics_enqueue_sample(emit[i]);
+        }
     }
 
     uint64_t clientOutputPos() const {
@@ -721,8 +849,8 @@ OSDefineDefaultStructors(XiguaIOA2Device, IOAudio2Device)
 namespace {
 
 bool gMetaRegistered = false;
-XiguaIOA2Device *gEndpoints[3] = {};
-IOBufferMemoryDescriptor *gRingMems[3] = {};
+XiguaIOA2Device *gEndpoints[4] = {};
+IOBufferMemoryDescriptor *gRingMems[4] = {};
 thread_call_t gTickCall = nullptr;
 volatile uint32_t gTickArmed = 0;
 
@@ -732,13 +860,16 @@ void ioa2TickCallback(thread_call_param_t, thread_call_param_t) {
         return;
     }
     xigua_ioa2_audio_tick();
+    const bool actRunning =
+        __atomic_load_n(&g_xigua_ioa2_state.actuator_running, __ATOMIC_ACQUIRE) != 0;
     const bool anyRunning =
+        actRunning ||
         __atomic_load_n(&g_xigua_ioa2_state.speaker_running, __ATOMIC_ACQUIRE) ||
         __atomic_load_n(&g_xigua_ioa2_state.receiver_running, __ATOMIC_ACQUIRE) ||
         __atomic_load_n(&g_xigua_ioa2_state.mic_running, __ATOMIC_ACQUIRE);
     if (anyRunning && gTickCall) {
         uint64_t next = 0;
-        clock_interval_to_deadline(5, NSEC_PER_MSEC, &next);
+        clock_interval_to_deadline(actRunning ? 2u : 5u, NSEC_PER_MSEC, &next);
         thread_call_enter_delayed(gTickCall, next);
     } else {
         __atomic_store_n(&gTickArmed, 0u, __ATOMIC_RELEASE);
@@ -749,9 +880,11 @@ void ioa2TickCallback(thread_call_param_t, thread_call_param_t) {
 
 static void armTickCall() {
     if (!gTickCall) return;
-    if (!__atomic_exchange_n(&gTickArmed, 1u, __ATOMIC_ACQ_REL)) {
+    const bool actRunning =
+        __atomic_load_n(&g_xigua_ioa2_state.actuator_running, __ATOMIC_ACQUIRE) != 0;
+    if (!__atomic_exchange_n(&gTickArmed, 1u, __ATOMIC_ACQ_REL) || actRunning) {
         uint64_t next = 0;
-        clock_interval_to_deadline(5, NSEC_PER_MSEC, &next);
+        clock_interval_to_deadline(actRunning ? 2u : 5u, NSEC_PER_MSEC, &next);
         thread_call_enter_delayed(gTickCall, next);
     }
 }
@@ -874,13 +1007,37 @@ extern "C" int xigua_ioa2_audio_publish(uint32_t initial_route) {
         return EIO;
     }
 
+    unsigned hapEnabled = 0;
+    bool actuatorPublished = false;
+    if (PE_parse_boot_argn("x27-hap", &hapEnabled, sizeof(hapEnabled)) && hapEnabled == 1u) {
+        const int hapErr = xigua27_haptics_start_service();
+        if (hapErr == 0) {
+            const size_t actBytes = size_t(XIGUA_IOA2_RING_FRAMES) * sizeof(int16_t);
+            const size_t actAlloc = actBytes < PAGE_SIZE ? PAGE_SIZE : actBytes;
+            gRingMems[3] = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, opts, actAlloc, PAGE_SIZE);
+            if (gRingMems[3] && gRingMems[3]->getBytesNoCopy()) {
+                auto *actBuf = static_cast<int16_t *>(gRingMems[3]->getBytesNoCopy());
+                memset(actBuf, 0, actAlloc);
+                g_xigua_ioa2_state.actuator_ring = actBuf;
+                gEndpoints[3] = createEndpoint(provider, EndpointKind::Actuator, gRingMems[3], 1);
+                actuatorPublished = (gEndpoints[3] != nullptr);
+            }
+            if (!actuatorPublished) {
+                printf("XIGUA27 ioa2: Actuator endpoint creation failed\n");
+                OSSafeReleaseNULL(gRingMems[3]);
+            }
+        } else {
+            printf("XIGUA27 ioa2: haptics start_service failed err=%d\n", hapErr);
+        }
+    }
+
     __atomic_store_n(&g_xigua_ioa2_state.published, 1u, __ATOMIC_RELEASE);
     if (!gTickCall) {
         gTickCall = thread_call_allocate(ioa2TickCallback, nullptr);
     }
     __atomic_store_n(&native_audio_service[0], 1, __ATOMIC_RELEASE);
-    printf("XIGUA27 ioa2: published pure-kernel IOAudio2Device endpoints (Speaker, Receiver, HPMic) ring=%u\n",
-           unsigned(XIGUA_IOA2_RING_FRAMES));
+    printf("XIGUA27 ioa2: published pure-kernel IOAudio2Device endpoints (Speaker, Receiver, HPMic%s) ring=%u\n",
+           actuatorPublished ? ", Actuator" : "", unsigned(XIGUA_IOA2_RING_FRAMES));
     return 0;
 }
 
@@ -889,6 +1046,8 @@ extern "C" void xigua_ioa2_audio_withdraw(void) {
     __atomic_store_n(&g_xigua_ioa2_state.speaker_running, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_xigua_ioa2_state.receiver_running, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_xigua_ioa2_state.mic_running, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_xigua_ioa2_state.actuator_running, 0u, __ATOMIC_RELEASE);
+    xigua27_haptics_cancel();
     if (gTickCall) thread_call_cancel(gTickCall);
     __atomic_store_n(&gTickArmed, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&native_audio_service[0], 0, __ATOMIC_RELEASE);
@@ -896,9 +1055,10 @@ extern "C" void xigua_ioa2_audio_withdraw(void) {
 
 extern "C" void xigua_ioa2_audio_tick(void) {
     if (!__atomic_load_n(&g_xigua_ioa2_state.published, __ATOMIC_ACQUIRE)) return;
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < 4; ++i) {
         if (gEndpoints[i]) gEndpoints[i]->tickZeroTimeStamp();
     }
+    if (gEndpoints[3]) gEndpoints[3]->consumeActuatorRing();
 }
 
 extern "C" void xigua_ioa2_on_output_dma(uint32_t route, uint64_t dma_frames, uint64_t now_host) {
