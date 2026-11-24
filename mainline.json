@@ -1,7 +1,7 @@
 {
   "selected_at": "2026-11-24T02:47:45Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "device-verified Stage 5 Dual-Ring No-Flicker (lock-free Ring-0 + Ring-1 fence sync both_rings=1 across all processes + leading dsb sy on batched 64-page physical-span cache maintenance eliminating cross-ring/cache-reordering screen flicker; visually verified crisp UI across Lock Screen, 12-swipe Today View/Maps burst, and Spotlight blur: 1426 flips, map_errors=0, latch_errors=0, steady-state 120Hz 91.0% avg fence 1.41ms (0 >=8ms stalls); built cleanly on Smoothness R5 baseline: consistent NC IOSurface mapping, SMMU walk=1, unlocked BoImport/BoFree, Cortex-X3 Prime 3.19GHz logical cpu3 + EPSS max clocks + 1804MHz L3, GPU 8-OPP DCVS 550..680MHz, IO-coherent 8-slot UFS parallel reads + WriteBooster + verify=0, unchanged Turnip/Rust bridge preserving persistent shader cache, Dual-SIM 5G SA + pure-kernel IOAudio2 Audio/Haptics + WCN7850 Wi-Fi + Bluetooth; ZERO Apple iOS image changes) on strict-prelinked kernel 0e21f8bd",
+  "status": "Stage 5 Dual-Ring No-Flicker mainline (strict-prelinked kernel 0e21f8bd, pure-kernel IOAudio2 Audio/Actuator, upstream Adreno740/Metal2Vulkan/Turnip, Smoothness R5 + Dual-Ring No-Flicker, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -26,17 +26,6 @@
       "bytes": 57264432
     }
   },
-  "kernel_sha256": "0e21f8bddcb44b8a8f203a2acbeb5d78c60a249b9add4bd7e8eaeb5db16866dc",
-  "native_kernel_sha256": "b213c730d1f8dac20b15a74231b597fdaa0c96b6ff6c9c004fa0b8702aed82af",
-  "image_sha256": "83f3ef5528b0ca982696f46f62a445df81e37a131e3e04a3b9766e79b4c7d6e9",
-  "tested_image_sha256": "173bb10c03005987bd345de215d6a5eff76d035cc36c9251859673e87427848c",
-  "touch_archive_sha256": "daa40f3549b7024bf3ad1e442edb7becf2a535ad8194c69e119286c2f300a687",
-  "wifi_settings": {
-    "station": "en0",
-    "cache_read_view": true
-  },
-  "pdc_selector": "/chosen/xigua27-touch-irq=1",
-  "home_edge_dispatch": true,
   "gpu_sources": {
     "UniXNU": "8542980d02b4",
     "Adreno740": "1c9029bc3216a39d9e514ba41dee12e95e8f3598",
@@ -44,64 +33,35 @@
     "metal2vulkan": "46e7cc96a284150bdf19b4a6a7890b0a8bc0ef71",
     "mesa": "85fda3b36405bcaea8bffc64aa4f2651dc90770d",
     "mesa_patch_count": 24,
-    "turnip_uuid": "86dfe735c0a93ddba6dfd04f08356661",
-    "metal_runtime_id": "0d20381076bbb977ae44ea958d6a198b",
-    "turnip_mode": "upstream-default-auto-gmem-sysmem-concurrent-binning",
-    "xigua_patches": {
-      "kmd_16k_patch_sha256": "7ea9cd53b2e1737324ba645722f2dfe8f2babb133d4944bfb532380e814c4b65",
-      "metal_bgra_compat_patch_sha256": "66b30cc4daf055ae922b23fa11caa2d2689da41a5f842cd867210c9a58abff8b",
-      "metal2vulkan_0065_ios_mach_vm_patch_sha256": "12e56be21ea2bc6567d0558f1d4b8836a47ab01b73c0c39175eb878f9c2b64e6"
-    }
+    "turnip_mode": "upstream-default-auto-gmem-sysmem-concurrent-binning"
   },
   "gpu_frontend": {
-    "report_sha256": "4405554667de094fe5842e77e32d47514a51f043fc9e2dc03e22d3af22bdd776",
     "addon_sha256": "370646926abe8686cd5bbf50ec2971c0b06b940553623cab88532c9b2b139bd8",
     "trust_sha256": "7f1609f3565c8232143349b3cc237a6d125fecdec123ee9aad1b4b3468d4c146",
-    "original_trust_sha256": "37829020607332722cef5fdf696b133489507746c71317617107d79b3974a2db",
     "owner_cdhashes": [
       "d3e1feddb95c6486688227b7473bd2ea0bea5f51",
       "fc215197f4326907c9863bd2314813d96b5f247d"
     ],
-    "file_count": 6,
-    "report_file_sha256": "77935801ce777dd734e621c601509b0920119e0df24ec8febcfe3f508f53458c"
+    "file_count": 6
   },
+  "wifi_settings": {
+    "station": "en0",
+    "cache_read_view": true
+  },
+  "pdc_selector": "/chosen/xigua27-touch-irq=1",
+  "home_edge_dispatch": true,
   "modem": {
     "stage": 5,
-    "archive_sha256": "5b6e3409f947e26d8d76fac96562b8ce55a1037bc4f2bb9e12e72131e37e114e",
-    "MPSS_activated": false,
-    "hardware_qualified": false,
-    "stage2_image_sha256": "af773f3d7e8ca7fc5d7d8ba732d445ad860499db683c1f30a8a00ae8104dc607",
     "coachz_adt_identity": true,
     "dual_sim": true,
     "ap_side_ims": true
   },
-  "repack_verification": {
-    "verified_image_sha256": "c6f26d8e1883f570261b13dd62986c518633fba8a54a012f4f680ca48a103d19",
-    "verified_image_bytes": 86298624
-  },
-  "device_verification": {
-    "record": "stage5_dualring_noflicker_20261124",
-    "image_sha256": "173bb10c03005987bd345de215d6a5eff76d035cc36c9251859673e87427848c",
-    "kernel_sha256": "0e21f8bddcb44b8a8f203a2acbeb5d78c60a249b9add4bd7e8eaeb5db16866dc",
-    "stage2_image_sha256": "af773f3d7e8ca7fc5d7d8ba732d445ad860499db683c1f30a8a00ae8104dc607",
-    "android_boot_completed": true
-  },
-  "audio_service": {
-    "initial_route": "speaker",
-    "dma_bytes": 65536,
-    "hal": {
-      "pure_kernel_ioaudio2": true,
-      "pure_kernel_ioaudio2_actuator": true,
-      "userspace_hal_plugin": null
-    },
-    "acoustic_test": false,
-    "product_audio_node": true,
-    "wifi_shared_dma": true
-  },
   "audio_hal": {
     "pure_kernel_ioaudio2": true,
+    "pure_kernel_ioaudio2_actuator": true,
     "userspace_hal_plugin": null,
     "sheng_audio_removed": true,
+    "xiguahaptics_pdev_removed": true,
     "endpoints": [
       "Speaker",
       "Receiver",
@@ -114,38 +74,12 @@
     "input_safety_frames": 192,
     "output_latency_frames": 3360,
     "input_latency_frames": 960,
+    "read_lag_frames": 1440,
+    "startup_fade_in_frames": 480,
     "dma_locked_zero_timestamps": true,
     "adsp_fifo_prefill_guard": true,
     "receiver_gain_multiplier": 4,
-    "speaker_gain_multiplier": 1,
-    "pac_vtable_slots_verified": "197/197",
-    "oslog_audit": {
-      "rows": 603656,
-      "ci_metal_load_failures": 0,
-      "preferences_iconservices_errors": 0,
-      "ioa2_clock_reanchors": 0,
-      "clock_domain_zero_errors": 0,
-      "invalid_buffer_size_errors": 0,
-      "virtualaudio_duplicate_init_errors": 0,
-      "sheng_audio_hits": 0,
-      "xiguahaptics_hits": 0,
-      "routed_to_speaker_1": 4,
-      "routed_to_speaker_0": 0
-    },
-    "read_lag_frames": 1440,
-    "startup_fade_in_frames": 480,
-    "pure_kernel_ioaudio2_actuator": true,
-    "xiguahaptics_pdev_removed": true
-  },
-  "haptics_hal": {
-    "pure_kernel_ioaudio2_actuator": true,
-    "userspace_actuator_plugin": null,
-    "xiguahaptics_pdev_removed": true,
-    "virtualaudio_cdhash": "2c6c77fe83b5fa0fb7a687c9bedba500b8bc0180",
-    "virtualaudio_device_list": "rdv#",
-    "addon_sha256": "d8042c3166bdd1c4aabf32d387a2b3244fc35eebf0e9799584501a4e15633685",
-    "trust_sha256": "df0a6e8e40491d0471c2cb9c4c9005ec8441d1dfc940a9a451efec9bda175a9b",
-    "stale_cache_view": true
+    "speaker_gain_multiplier": 1
   },
   "battery": {
     "selected": true,
@@ -153,14 +87,9 @@
     "charger_telemetry": true
   },
   "bluetooth": {
-    "firmware_files": 47,
-    "addon_sha256": "a48e8296041fd23b635bc2c536d1bf24a3e832f6999e019173f6f3cd8ad7c59d",
-    "trust_sha256": "2f6bd3df8584b406b2b7b4f584ae0ca22f22b550e6b3629df3e46b1cda1cd825",
     "shared_SMMU_client": 4,
     "shared_SMMU_SID": 1059,
-    "persistent_identity_requested": true,
-    "ordinary_voice_mode": 3,
-    "device_qualified": false
+    "persistent_identity_requested": true
   },
   "physical_keys": {
     "hid_product": "xigua PMIC Power/Volume Keys",
@@ -210,210 +139,11 @@
     ],
     "model_number": "MYWV3",
     "region_info": "CH/A",
-    "regulatory_model_number": "A3297",
-    "verified_about_model": "MYWV3CH/A"
+    "regulatory_model_number": "A3297"
   },
   "union_mount_fix": {
     "function": "getdirentries_common",
     "scope": "root SystemOS-over-OS Cryptex MNT_UNION (VROOT + MNT_ROOTFS) only",
     "restores": "CoreImage.framework lower-OS Info.plist and 6 ci_*.metallib libraries for Settings icons while preserving non-root HAL overlay single-load semantics"
-  },
-  "evidence_files": {
-    "device_evidence": "ios27-noflicker-dualring-20261124.json",
-    "host_evidence": "ios27-ap-ims-dualsim-host-20261121.json",
-    "wifi_evidence": "ios27-wifi-dualband-safari-device-20261120.json",
-    "cellular_evidence": "ios27-cellular-plan1-full-acceptance-device-20261120.json"
-  },
-  "device_verified_records": [
-    {
-      "scope": "Kernel 0e21f8bd + unchanged GPU frontend 37064692 Stage 5 Dual-Ring No-Flicker (clean 3-file kernel-only merge of NativeAdrenoPublish.cpp, NativeAdrenoCpu.cpp, NativeLegacyDisplay.cpp on Smoothness R5 baseline; ZERO Apple ID experimental changes, unchanged Turnip/Rust bridge preserving shader cache, ZERO Apple iOS image changes): lock-free native_adreno_both_rings_fences tracking Ring 0 + Ring 1 across all processes + leading dsb sy barrier on batched 64-page physical-span cache maintenance. Stage 2 Foundation qualified + Stage 5 active 12-swipe/visual verification (1426 flips, map_errors=0, latch_errors=0, steady-state 120Hz 91.0% avg fence 1.41ms (0 >=8ms stalls), 4 crisp frames verified) + Stage 5 clean production acceptance with Android return (3/3 stable root samples, 0 panics/faults/hangs, both_rings=1, Dual-SIM 5G SA, Wi-Fi en0, BT, pure-kernel IOAudio2, UFS 8-slot coherent).",
-      "kernel_sha256": "0e21f8bddcb44b8a8f203a2acbeb5d78c60a249b9add4bd7e8eaeb5db16866dc",
-      "gpu_frontend_addon_sha256": "370646926abe8686cd5bbf50ec2971c0b06b940553623cab88532c9b2b139bd8",
-      "tested_image_sha256": "173bb10c03005987bd345de215d6a5eff76d035cc36c9251859673e87427848c",
-      "cdc_sha256": "56fab58cabb714805172d40642336eceac49e6c01a1501d1ca5ce1900ce10aee",
-      "stage2_image_sha256": "af773f3d7e8ca7fc5d7d8ba732d445ad860499db683c1f30a8a00ae8104dc607",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Kernel d91f820e + GPU frontend 37064692 Stage 5 Smoothness R4 (unchanged Turnip/Rust bridge preserving shader cache, ZERO Apple iOS image changes): lock-free Ring-0 compositor fence + immediate fencePass display_wake before g.lock/retireCompleted; RO IOSurface IO-coherent mapping (75 surfaces / 540 MiB, miss=0), batched 64-page physical-span cache maintenance, unlocked BoImport (1594 imports off g.lock) + unlocked 16 KiB BoFree + gpu-bo-contig=16, deduplicated acquireImported, SMMU walk=1; Cortex-X3 Prime 3.19 GHz promoted to logical cpu3 + EPSS max clocks + 1804 MHz L3; hardware IO-coherent 8-slot UFS parallel reads + 8x256 KiB bounce pool + verify=0; r11-clean visually verified crisp UI with 95.2% on-time 120 Hz pacing (932/979 frames <=8.5ms, 981 flips, avg fence 2.15ms, steady-state 1.78ms / 0.78% >=8ms). Stage 2 Foundation qualified + Stage 5 visual/benchmark verification + Stage 5 clean production acceptance with Android return (3/3 stable root samples, 0 panics/faults/hangs, Dual-SIM 5G SA, Wi-Fi, BT, pure-kernel IOAudio2).",
-      "kernel_sha256": "d91f820e3d0bec6a62a7a76a666d4a8b3ac1fbd1f6c37774dd58db64446623f9",
-      "gpu_frontend_addon_sha256": "370646926abe8686cd5bbf50ec2971c0b06b940553623cab88532c9b2b139bd8",
-      "tested_image_sha256": "76db40238d79d6a98825f8d0bedc7809df26bb72330a11169efadb42b5a6aca7",
-      "cdc_sha256": "cdfb274b72f6c5c36a17be755b0f562158a5fb3a365e76a7792a8f2fb1656a45",
-      "stage2_image_sha256": "a38a54012a41652243c8cb4f017b54662103feb0757af3912c4152313b78294d",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Kernel db2eef02 + GPU frontend e6789ad0 Stage 5 Smoothness R4 (unchanged Turnip/Rust bridge preserving shader cache, ZERO Apple iOS image changes): lock-free Ring-0 compositor fence + immediate fencePass display_wake before g.lock/retireCompleted; RO IOSurface IO-coherent mapping (75 surfaces / 540 MiB, miss=0), batched 64-page physical-span cache maintenance, unlocked BoImport (1594 imports off g.lock) + unlocked 16 KiB BoFree + gpu-bo-contig=16, deduplicated acquireImported, SMMU walk=1; Cortex-X3 Prime 3.19 GHz promoted to logical cpu3 + EPSS max clocks + 1804 MHz L3; hardware IO-coherent 8-slot UFS parallel reads + 8x256 KiB bounce pool + verify=0; r11-clean visually verified crisp UI with 95.2% on-time 120 Hz pacing (932/979 frames <=8.5ms, 981 flips, avg fence 2.15ms, steady-state 1.78ms / 0.78% >=8ms). Stage 2 Foundation qualified + Stage 5 visual/benchmark verification + Stage 5 clean production acceptance with Android return (3/3 stable root samples, 0 panics/faults/hangs, Dual-SIM 5G SA, Wi-Fi, BT, pure-kernel IOAudio2).",
-      "kernel_sha256": "db2eef02a78266c862ad85e9d8dcfce3b5a1a6e294f2aafef0072113b57a0ae0",
-      "gpu_frontend_addon_sha256": "e6789ad08a4708db28530a5ce50e36a97fb20602b8afae6350e2a6ce1177345e",
-      "tested_image_sha256": "c00a60a80debd9a28ea168eab830985bf2963b2eaf43bad1d99d5784b75d98ad",
-      "cdc_sha256": "0261d5905c1b346da95fb51ea0266a1ba2a60a711d63958adf3f11aad63edbd0",
-      "stage2_image_sha256": "bd338471753698ca18cd9fc9eff0c29df70c1f1977ffd3d8d55d04531127cdc2",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Kernel 91d358f2 + GPU frontend 206cfaff Stage 5 Smoothness R2 (unchanged Turnip/Rust bridge preserving shader cache, ZERO Apple iOS image changes): offline-CDC baseband startup fix (XiguaUsbReady.inc); compositor-scoped per-ring GPU fence + triple-buffer validatedFence + CA_FORCE_TRIPLE_BUFFERED_LATENCY (0x6E31) + zero-copy BGRA directOn (0x6E42, offers=0); 12-swipe active benchmark improved 120Hz share 59.7%->77.0% (+17.3pp), severe 25-50ms jank 53->17 (-67.9%), GPU fence waits 403->51 (-87.3%), >=8ms GPU stalls 80->3 (-96.3%), avg fence 5.61->2.67ms (-52.4%); GPU DCVS locked at 680MHz/bw=4 with 0 mid-swipe drops; SM8550 max-clock CPU + 1804MHz L3; NativeAdrenoMetal fast-path surfaceBuffer + reliable RT encode-thread + Ring-0 backboardd default + quiet background priming. Stage 2 Foundation qualified + Stage 5 12-swipe active benchmark + Stage 5 clean production acceptance with Android return (3/3 stable root samples, 0 panics/faults/hangs, Dual-SIM 5G SA, Wi-Fi, BT, pure-kernel IOAudio2).",
-      "kernel_sha256": "91d358f2f9471d5f1687bc1e56fa37e79b16e5d58ab18dca25bd81eaed0e0ba7",
-      "gpu_frontend_addon_sha256": "206cfaff9248c0dacf6fcfcf8f53778f685af3796a135e183dbc37d376f35f5f",
-      "tested_image_sha256": "92d8558a6aba1ac5507eec783d8e08063373fc4b1215551ee0dcada1592e16ed",
-      "cdc_sha256": "4646ae7b18c7f2d711cec11f21888299c3cf691e807e74b1090e1e7eca11d479",
-      "stage2_image_sha256": "06b79ba8dba01618b1956f9584218248755c7c7caf26d2ea9970b9aa3034360d",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Kernel 08033208 Stage 5 Smoothness Kernel Fixes (ZERO userspace/iOS image changes): UFS isssd=1 + 8-slot parallel read (mask=0x15554) + WriteBooster (15360/15360) + bounce pool + verify=0 (APFS tx_flush owait P95 73.04ms -> 7.59ms, -89.6%; flush max 73.27ms -> 38.33ms, -47.7%); GPU IRQ fence wake (native_adreno_gpu_interrupt + fence_wake=1) + 8-OPP DCVS (220..680MHz, floor 348MHz); DPU TE phase-lock + 150us latch (86.3% frames <=8.5ms, 0/152 steady-state >=8ms GPU stalls, 2.09ms avg fence wait); SM8550 EPSS CPU DVFS (d0 307..1670MHz, d1 499..2707MHz, d2 595..2956MHz) + 1804MHz L3; PE_builtin_boot_args disabling DEVELOPMENT preemption/IRQ/madvise debug overhead. Stage 2 Foundation qualified + Stage 5 Run 1 (--frame-report) + Stage 5 Run 2 mainline acceptance with clean Android return (0 panics, 0 GPU faults/hangs, all mainline subsystems preserved).",
-      "kernel_sha256": "08033208f762bd5201de5762968a8a45e866ea7fc645b6f4c5a5fb17134e2fed",
-      "tested_image_sha256": "77ddaaa9c58e3fe5662d6857d69652887f570d923a891cc3f85cf59dc23d874f",
-      "cdc_sha256": "c1c08830eb0fdc7e214f5316423f5d7d7d78efb9f6a0306489a49e92a608c920",
-      "stage2_image_sha256": "2b11fb256cd00156273aae719293539f9a3e354d7dabef0ea1d851b71493a08a",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Kernel 92d96654 Stage 5 Upstream GPU + Metal2Vulkan Sync qualification: Adreno740 1c9029bc (+16K patch) + AdrenoMetal c9ebd2fb (+sheng-fb-bgra compat) + metal2vulkan 46e7cc96 (+0063..0065) + Mesa/Turnip 85fda3b3 (24 upstream patches, default auto GMEM/sysmem + concurrent binning). Stage 2 Foundation qualified (android_boot_completed=true, 3 stable root samples, 97.9s). Stage 5 Run 1 (66,266 GPU submits, 65,530 completions, 0 faults/hangs/panics; true-color BGRA Lock Screen 3D Liquid Glass clock + modal) & Stage 5 Run 2 (57,877 GPU submits, 56,900 completions, 0 faults/hangs/panics; unlocked Home screen with all 6 template-matched stock icons & 18 crisp icons + Settings screen with 100% of Settings icons rendered and zero white placeholders; Dual-SIM 5G SA NR=2/0 on both SIMs, WCN7850 Wi-Fi tx=3031 dmaerr=0, Bluetooth soc=40170200, pure-kernel IOAudio2 Audio/Actuator ring=4096 with ZERO ShengAudio.pdev/XiguaHaptics.pdev, UFS ROM write-verify mismatches=0, clean Android return)",
-      "kernel_sha256": "92d9665479ebda5bb08624c5a03bd26717cd599795360cef3ffc9d6e885edd57",
-      "tested_image_sha256": "1a51349d1ffd0dd85674790feaf6df0ca55545dc4e06dd3d6cab7a1129f72318",
-      "cdc_sha256": "26951c038ff90a5d3ff04e8b0d022a5f2c8f20a7e518a105e3f242b37b0c39dc",
-      "stage2_image_sha256": "31cd563a42c69a8f1f4a1b21d36bdb530d3e40982013089016d01c93d566f113",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Kernel 429e0257 Stage 5 full acceptance (Settings icons + Serial/Model + Instant Pure-Kernel IOAudio2 Actuator Haptics + Full Speaker Audio): scoped root SystemOS MNT_UNION getdirentries64 EOF fix (all Settings icons crisp, 0 CoreImage ci_*.metallib failures, 0 iconservicesagent errors, 0 VirtualAudio duplicate-init errors) + ADT SysCfg identity (About shows MYWV3CH/A & <ecid-derived-serial>) + pure-kernel IOAudio2Device Actuator on Clock Domain 1 with cached SPMI bus (ZERO XiguaHaptics.pdev, act:3, env:9, apk:6566, fault=0/0) + Speaker ringtone playback (spk:2, speaker_peak=15773, mixed=735840, ctrl:2, gap=3310, maps=10); oslog-final audit (603,656 rows): 0 re-anchors, 0 Clock Domain 0, 0 ShengAudio/XiguaHaptics hits; clean Android return (692.6s, android_boot_completed=true, 3 stable root samples, 0 panics)",
-      "kernel_sha256": "429e02574a6e6c6c59696972f7d47573cf0a7378efa687f322ffb4edbf57f914",
-      "tested_image_sha256": "399524114eef5a5b71d451e43c6b770b018cda8c5155cdef73f3f7b8376f217f",
-      "cdc_sha256": "b6f50743058d0fb2bc8ffe1e6fef84f4b3c0964f1c9557cfc0f88f29ad94de1a",
-      "normal_android_return": true,
-      "android_return_seconds": 692.6
-    },
-    {
-      "scope": "Kernel 2539e14a Stage 5 exact-16KB 4096-frame ring + 3-wrap slewed ZTS startup (470->440->415->400 tpf) + 2720->1440 steady read lag + 2.5s warm TFA9874 amp hold + 10ms fade-in/out + physical Power/VolUp/VolDown HID keys: 3 independent Speaker ringtone sessions (28.6s + 5.3s + 7.1s, mixed=2,297,760, speaker_peak=23920, live cpos-rd gap=3232..3312 < 4096); exhaustive oslog audit (851,094 rows): 0 audiomxd Overloads, 0 IOA2 HALS_IORawClock re-anchors/OOB, 0 HALS_IOA2Control errors, 0 ShengAudio hits; user confirmed clean playback",
-      "kernel_sha256": "2539e14a0eddf23750fa2ed805156736269fb70817ddebc5a2b417240deb2842",
-      "tested_image_sha256": "4db2db3c344176a911d6400d887780cbdfbb53dc9364353b6abc41f0375c5dda",
-      "cdc_sha256": "054c51f5904f8897496921c5644be0c2c37314e6915ea349df0195ef62417908",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Kernel d21f896c Stage 5 4096-frame ring + 30ms disjoint read lag + 10ms fade-in pure-kernel IOAudio2 audio + physical Power/VolUp/VolDown HID keys: 2x continuous Speaker ringtones + 5G SA VoNR Receiver/Speakerphone/HPMic + post-call DTMF (mixed=2,592,480, speaker_peak=16770, receiver_peak=8780, input=713,280/nonzero=656,758); strict oslog audit (625,914 rows): 0 ringtone startup overloads, 0 HPMic overloads, 0 IOA2 HALS_IORawClock re-anchors, 0 HALS_IOA2Control errors, 0 ShengAudio hits; PMK8550 PON APID=560 + PM8550 GPIO6 APID=583 armed 0xe",
-      "kernel_sha256": "d21f896cd50a3e194595d33d225bb3d05cf28efe23d1ada8f981d1a72e92c023",
-      "tested_image_sha256": "ec0c352b4dd890dba149b51009df890a8bc88df358a7adc2d145d00e86101df0",
-      "cdc_sha256": "ceaac4c85c08cfe7198be126106bdc672e5c470a1e9798f34d22a22649808063",
-      "normal_android_return": false
-    },
-    {
-      "scope": "Kernel fdd8e5ca Stage 5 DMA-locked pure-kernel IOAudio2 audio + physical Power/VolUp/VolDown HID keys: continuous Speaker ringtone playback (mixed=1,606,560, speaker_peak=16770) + 5G SA VoNR Receiver (receiver_peak=8732) / Speakerphone / HPMic (input=649,440, nonzero=595,122) + post-call DTMF; oslog audit (598,933 rows): 0 Speaker SafetyViolationOccurred, 0 Receiver SafetyViolationOccurred, 0 IOA2 HALS_IORawClock re-anchors, 0 HALS_IOA2Control errors, 0 ShengAudio hits; PMK8550 PON APID=560 + PM8550 GPIO6 APID=583 (status1=0x81) armed mask=0xe & matched by backboardd",
-      "kernel_sha256": "fdd8e5caa512a52fb420d0f1a269dff34d4233d639beffc0da7eae541647219b",
-      "tested_image_sha256": "e6061172e9f1f3dd38d9e44ee2de887007f52283a476f8d6c65369acabc1ad3e",
-      "cdc_sha256": "b7aef3dfda16acbdc97bb58938cffdb0f7ad9be499e163f21ae38da0ba07a2e8",
-      "normal_android_return": false
-    }
-  ],
-  "dualsim_device_attempts": [
-    {
-      "scope": "Stage 5 Dual-SIM prov4: 2-phase 0xb00c provisioning, dual stacked 4/4 bars, live DDS switch + Safari over SIM 1 & SIM 2, SIM 2 VoNR (VOICEMMODE2 vsid=11dc5000), clean Android return",
-      "kernel_sha256": "d260eb264df00f15b47e240ccc51a7364a5db0aeaddb4482e9f70f8b45d9f089",
-      "tested_image_sha256": "2fa484f9902015fceb58de618141e8567fa09a089a914b48abeb74a915b15624",
-      "cdc_sha256": "3717e94627caac458cdca8a9fa98b4f07a760a6572440cbb530118fb565ef757",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Stage 5 Dual-SIM opname2: both carrier names (中国电信 5G + 中国联通) + dual 5G SA cellular data + live DDS switch",
-      "kernel_sha256": "3a73ea506fcca712e7539866853476d6194f7c97d15d0d158118ba0c3c09774a",
-      "tested_image_sha256": "8ad9a8ffbdf3cbbfe592928b5d1127da7ad673e2fa0415a387f052e76ec669a4",
-      "cdc_sha256": "e363e77b8ab6951e83d788d1f5d363249f125a0f63bb2f32dfd9446b65e56bfd"
-    },
-    {
-      "scope": "Stage 5 Dual-SIM final: deterministic PLMN-gated provisioning + SIM 2 VoNR + SIM 2 MT SMS (5 indications)",
-      "kernel_sha256": "21a034fdde2d085d0c3442b7531f5ce228cfc8d37ec6c89d04eedacd8c0374a9",
-      "tested_image_sha256": "002c08e74a3c39f9d5d6f663539c27ff02e8129861fce854cd92adcf287a1e36",
-      "cdc_sha256": "33d08d9caed8ac160a23f3967f666e8d47c33b96ac8c2f17a832cdb54fee5698"
-    },
-    {
-      "scope": "Final mainline kernel 1c0dae76 Stage 5 full Dual-SIM acceptance: zero-tap 5 GHz Wi-Fi Auto-Join + dual stacked 4/4 bars + deterministic dual carrier names (中国电信 + 中国联通 via native NAS 0x44 on cid 1 & cid 2) + 5G SA dual-stack data + SIM 2 VoNR (10010, VOICEMMODE2 vsid=11dc5000) + SIM 1 MO/MT SMS (10001) + clean IMSDCM stop & Android return (692.5s, 0 panics, 0 Sahara resets)",
-      "kernel_sha256": "1c0dae7668aa5b12b4ef243b12d3855309c5fa81ec1661c80230b856721719e3",
-      "tested_image_sha256": "9312417557751092aec1a8e9d64977c993a80cafb0af4d309cc550178daced90",
-      "cdc_sha256": "0bc5944ea0a0605eae83590f997f56fd016989bbb94021cbad493bb21b6ca913",
-      "normal_android_return": true,
-      "android_return_seconds": 692.5
-    },
-    {
-      "scope": "Plan 2 AP-IMS mC5 (kernel e814753f): FIRST-CALL full-duplex 5G SA VoNR on SIM 2 (10000, pdp_ip2, 0.00% PLR, speaker toggle) + full-duplex 5G SA VoNR on SIM 1 China Telecom 460-11 (10000, pdp_ip1, BlockCallsOverCS=True) + SIM 1 MO+MT SMS over IMS (10001) + 0 cameracaptured crashes + 0 audiomxd watchdog kills",
-      "kernel_sha256": "e814753f9dca4c4d497718b5fd179f58d7bd932ad03b72eacca363fe73378873",
-      "tested_image_sha256": "dea0d4198a9b1ac7b5f0c1b0153f681ab2c7138b0cafb87ff83ef4cc689afc7e",
-      "cdc_sha256": "14eb993eae1118a2cee3fc1d020e107c2c1dcab6fda50b12c38a7dd9c2c4f80c"
-    },
-    {
-      "scope": "Plan 2 AP-IMS mD1 mainline acceptance (kernel e814753f): simultaneous dual-SIM AP-IMS Voice+Sms on kNR + SIM 2 MO+MT SMS over IMS (10010) + dual-SIM 5G SA cellular data + live temporary DDS switch (SIM 1 <-> SIM 2 -> SIM 1 restored) + Safari on both SIMs + 5 GHz Wi-Fi Auto-Join + Bluetooth + Haptics + clean scheduled reboot & Android return (3 stable root samples, Android NV intact)",
-      "kernel_sha256": "e814753f9dca4c4d497718b5fd179f58d7bd932ad03b72eacca363fe73378873",
-      "tested_image_sha256": "f9114961aa68eab7891cafc8723361d1b16d544cf0a9bd35d677ef62300ecae3",
-      "cdc_sha256": "960943e34a7af2b29cb5b6730cfe0f2727ba8f549c2363a6108f689502fd741b",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Plan 2 AP-IMS mD4b audiofix (kernel 3ba44067 + ShengAudio.pdev cdhash a7298c63): audible Receiver (4x gain, +30.1 dB, peaks 6484/8044) + working Speakerphone via HALS_PDPDevice requestConfigChange/PerformDeviceConfigChange (0 null-buffer/-66681 errors, physical hwmic acoustic pickup verified on BOTH SIMs) + clean Android return",
-      "kernel_sha256": "3ba440671b7a3dc4da114d5d10bcdf7c2dbe35d9330c07a2e035366b01fb6673",
-      "tested_image_sha256": "d35cccd88d9c580eba82c51266a468d74f073e4cd104580b2b8f6da5b13b6013",
-      "cdc_sha256": "56ccd2a014b8d5bcba28b7f5ec97101ab0baec1489a038952a692abba089daf2",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Plan 2 AP-IMS mD5b clockfix (kernel 3ba44067 + ShengAudio.pdev cdhash c7f2aa1a): zero-timestamp period aligned to physicalBufferFrames (480 frames = 10 ms) matching HALS_IORawClock Ring buffer size; eliminated periodic 1.365s sample-diff-65536 clock re-anchors (419 -> 0) and avconferenced Unexpected timestamp received during steady-state calls (0 across 77.5s dual-SIM Receiver + Speakerphone calls on SIM 2 10010 & SIM 1 10000; receiver peaks 12312/12508, speaker peaks 1806/2157, hwmic acoustic pickup verified, 0 HALS/VirtualAudio errors, 0 panics, clean Android return)",
-      "kernel_sha256": "3ba440671b7a3dc4da114d5d10bcdf7c2dbe35d9330c07a2e035366b01fb6673",
-      "tested_image_sha256": "eb1140f8f5fcc2318ccbe046ca39ee1296f0667ea33a7f3dfb0357ebc0332a02",
-      "cdc_sha256": "67c1ca9dcf525a186a7d776949d3cc0022365efcb9c2d62a4fe52f83cb535f53",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Pure-kernel IOAudio2Device mE2 (kernel a7e93c24, ZERO ShengAudio.pdev): 3-phase hardware audio + Dual-SIM 5G SA VoNR verification — Phase 1 pre-call Speaker DTMF (peak=477), Phase 2 SIM 1 10000 & SIM 2 10010 VoNR Receiver 4x (peak=9108) + stock HALS_IOA2Device software reference stream Speakerphone (peak=2182) + HPMic (5,294,685/5,644,464 nonzero), Phase 3 post-call Speaker DTMF + Settings ringtone preview & volume control (peak=11709, spk:8, rcvr:2, mic:4, ctrl:13, mixed=10,462,560); 703,084 decoded oslog rows: 0 ShengAudio hits, 0 IOA2 HALS_IORawClock re-anchors, 0 MapMemory/hog/-66681 errors, 0 dropped voice packets, 0 panics, clean Android return (698.1s, 3 stable root samples)",
-      "kernel_sha256": "a7e93c2437ea876d850149f3e748e16fbe5a25ffea37977389f363296570f7be",
-      "tested_image_sha256": "ee4ca189b72b1864d12b54d27fda19d4ac2b21e6303aac75cba881dbbc60f087",
-      "cdc_sha256": "daa148db2cc88f110b1cf01f23ea97e96e77b681b8e4349c43254c009a9d54b4",
-      "normal_android_return": true,
-      "android_return_seconds": 698.1
-    }
-  ],
-  "wifi_device_attempts": [
-    {
-      "scope": "pure Wi-Fi (no cellular) 2.4 GHz + seamless 5 GHz hot-switch + stock Safari on both bands",
-      "kernel_sha256": "b4610926f7d42d4ff6ea809ef0616895700ab39cc665518cc486d999b161a635",
-      "tested_image_sha256": "67baa44e7748eb07bdb5541bf8b8e8ef9c03c57df4f7598497cfaa089fb9e203",
-      "cdc_sha256": "5c0e08c4ceaf2961a7b35d57bf914908b896526408914ff710d411a432dd16d1",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Stage 5 5G SA cellular + 5 GHz Wi-Fi coexistence + Wi-Fi OFF/ON toggle + 512B ICMP 4/4",
-      "kernel_sha256": "b4610926f7d42d4ff6ea809ef0616895700ab39cc665518cc486d999b161a635",
-      "tested_image_sha256": "f5c8e3c12d5d6db13a61f85447458996c7cf6a16c18166a44baa1c217116379b",
-      "cdc_sha256": "1f4a429203bc26b3cf0a93078a6616eaaca8e3b6991aaee3faecf2ecec63c292",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Final kernel ce7f674c Stage 5 Boot #1 (App Cryptex ls=2 + Safari)",
-      "kernel_sha256": "ce7f674cfa8a005051dd14b5acf1fec62fe3091d03fd0556cd6bdc39a41cc0af",
-      "tested_image_sha256": "dc98913072775781b62dd6dca0f6736317f4d22f6d1334ff8cc963f7b80de672",
-      "cdc_sha256": "405e73b21147cfea7f088a07205861ea58bd91d33a7db401b334906fccc83265",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Final kernel ce7f674c Consecutive Stage 5 Boot #2 (App Cryptex ls=2 + 5 GHz Wi-Fi + 5G SA + Safari)",
-      "kernel_sha256": "ce7f674cfa8a005051dd14b5acf1fec62fe3091d03fd0556cd6bdc39a41cc0af",
-      "tested_image_sha256": "d98d44eefb56826b6ee0723efda84bfc1fe9b68d3966b8a43444d2701591df53",
-      "cdc_sha256": "14537a524a6a1e0805c742ac6fa597d0643b71ca5e1b3a2a9dfd17bc20de9e4b",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Final kernel d76c6c65 Stage 5 zero-tap first-scan Auto-Join + persistent 600s IPv4-routable session (0 post-join disconnects, 5G SA coexistence, App Cryptex ls=2)",
-      "kernel_sha256": "d76c6c6506edf55db57f9dfc58052615bee7d045e55eaf5a74b1d3fcfb6be9e6",
-      "tested_image_sha256": "7eaa5ceb3a54cc4bee1c7f832b9227434582f528d6b21bae10f7c348b23d4df2",
-      "cdc_sha256": "cce2fe0fbec8cc89f713a11d51ef84b8be6b8ca9d4113eb2691d8dfdf4175e16",
-      "normal_android_return": true
-    },
-    {
-      "scope": "Previous mainline kernel 29ffad61 (kern_exec.c ls=2 + Wi-Fi TIMESTAMP/RSSI_BOUNDS/type 564) Stage 5 owner acceptance: zero-tap Auto-Join + persistent Wi-Fi + 5G SA cellular + Safari over Wi-Fi and cellular",
-      "kernel_sha256": "29ffad61c87d5030dabf25524a15422a175fc9f2affca481278d69b547e2706d",
-      "tested_image_sha256": "e125e7ba00472f86cca1e8370ab820ec14f71d1174ca9c88fb5b2b2496340963",
-      "owner_accepted": true,
-      "cdc_sha256": "b48dc4c8061fb9922d72be688898f813d65ff8b05f5bb2837de56362dd9d90dc",
-      "normal_android_return": true
-    }
-  ]
+  }
 }

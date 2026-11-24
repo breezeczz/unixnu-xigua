@@ -16,7 +16,7 @@
   - 存储侧启用 `isssd=1`、IO 一致性 8 槽并行 UFS 读取、8×256 KiB 无锁回弹缓冲池与 WriteBooster（APFS `tx_flush` `owait` P95 降至 ~4.69–5.17 ms）。
 - **系统集成与离线基带修复**：修复根 `SystemOS` `MNT_UNION` `getdirentries64` EOF 截断问题，恢复“设置”全部图标渲染与 `CoreImage` 运行时；ADT 根部补充标准 `SysCfg` 标识属性；修复 Stage 5 断开 USB CDC 后的离线基带启动阻塞。
 
-构建版本、上游修订、SHA-256 及真机验证记录保存在 [mainline.json](mainline.json)。
+构建版本、上游修订与产物 SHA-256 保存在 [mainline.json](mainline.json)。
 
 ## 板载硬件适配状态
 
@@ -51,7 +51,7 @@
   - `kernel/ufs/`：IO 一致性 8 槽并行 UFS 读取、WriteBooster、无锁缓冲池与块设备；
   - `kernel/usb/`：Stage 5 离线基带启动修复与 USB CDC 调试通道。
 - [patches/gpu-frontend/](patches/gpu-frontend/)：**当前仅存的用户态适配补丁**——面向 UniXNU 自研 `NativeAdrenoMetal.bundle` GPU Metal 前端插件的增量补丁（基于上游 `AdrenoMetal c9ebd2fb` 与 `metal2vulkan 46e7cc96`），以独立只读 GPU addon 挂载加载，不改动任何 Apple 原装用户态文件。
-- [mainline.json](mainline.json)：上游修订、构建输入与产物 SHA-256、主机重打包及真机验证记录。
+- [mainline.json](mainline.json)：上游修订、硬件配置参数与选定主线构建产物的 SHA-256。
 - 许可证见 [LICENSE](LICENSE) 及 [LICENSES/](LICENSES/)（包含 `ShengUfs`、`NativeAdreno` MIT 与 `NativeMetal` MIT 许可声明）。各源码文件保留其 SPDX 标记。
 
 完整重建仍需原有私有构建树、匹配工具链与源码，以及自行准备的 Apple 系统输入和厂商固件。Apple 系统镜像、XNU 原厂源码、内核二进制、厂商固件、签名材料及设备原始日志均保存在 Git 之外。
@@ -77,4 +77,4 @@ print(actual)
 PY
 ```
 
-重打包生成的启动 nonce 和 UTC 时间会改变镜像哈希。选定主线镜像对应清单中的 `artifacts.boot_image`，真机实测镜像见 `device_verification.image_sha256`，同一内核的主机重打包核验见 `repack_verification`。
+重打包生成的启动 nonce 和 UTC 时间会改变镜像哈希。选定主线镜像对应清单中的 `artifacts.boot_image`。
