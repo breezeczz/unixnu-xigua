@@ -36,3 +36,4 @@
 !/patches/
 !/patches/gpu-frontend/
 !/patches/gpu-frontend/*.patch
+!/patches/gpu-frontend/*.cpp

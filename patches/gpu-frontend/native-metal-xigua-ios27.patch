@@ -1,0 +1,1077 @@
+--- a/cpp/air-to-nir/src/air_to_nir.cpp
++++ b/cpp/air-to-nir/src/air_to_nir.cpp
+@@ -5235,6 +5235,59 @@
+             out.ssa = nir_fdiv(&b_, nir_fsin(&b_, a0()), nir_fcos(&b_, a0()));
+             return true;
+         }
++        if (starts_with(op, "air.sincos.") && a0() && args.size() >= 2 && args[1].is_ptr) {
++            nir_def *x = a0();
++            nir_def *c = nir_fcos(&b_, x);
++            AirVal cv;
++            cv.type_id = args[0].type_id;
++            cv.ssa = c;
++            if (!lower_store(args[1].ptr, cv, (x->bit_size == 16u) ? 2u : 4u)) {
++                return false;
++            }
++            out.ssa = nir_fsin(&b_, x);
++            return true;
++        }
++        if (starts_with(op, "air.sincospi.") && a0() && args.size() >= 2 && args[1].is_ptr) {
++            nir_def *x = a0();
++            nir_def *px = nir_fmul(&b_, x, nir_imm_floatN_t(&b_, 3.14159265358979323846, x->bit_size));
++            nir_def *c = nir_fcos(&b_, px);
++            AirVal cv;
++            cv.type_id = args[0].type_id;
++            cv.ssa = c;
++            if (!lower_store(args[1].ptr, cv, (x->bit_size == 16u) ? 2u : 4u)) {
++                return false;
++            }
++            out.ssa = nir_fsin(&b_, px);
++            return true;
++        }
++        if (starts_with(op, "air.sinpi.") && a0()) {
++            nir_def *x = a0();
++            out.ssa = nir_fsin(&b_, nir_fmul(&b_, x, nir_imm_floatN_t(&b_, 3.14159265358979323846, x->bit_size)));
++            return true;
++        }
++        if (starts_with(op, "air.cospi.") && a0()) {
++            nir_def *x = a0();
++            out.ssa = nir_fcos(&b_, nir_fmul(&b_, x, nir_imm_floatN_t(&b_, 3.14159265358979323846, x->bit_size)));
++            return true;
++        }
++        if (starts_with(op, "air.tanpi.") && a0()) {
++            nir_def *x = a0();
++            nir_def *px = nir_fmul(&b_, x, nir_imm_floatN_t(&b_, 3.14159265358979323846, x->bit_size));
++            out.ssa = nir_fdiv(&b_, nir_fsin(&b_, px), nir_fcos(&b_, px));
++            return true;
++        }
++        if (starts_with(op, "air.modf.") && a0() && args.size() >= 2 && args[1].is_ptr) {
++            nir_def *x = a0();
++            nir_def *ip = nir_ftrunc(&b_, x);
++            AirVal iv;
++            iv.type_id = args[0].type_id;
++            iv.ssa = ip;
++            if (!lower_store(args[1].ptr, iv, (x->bit_size == 16u) ? 2u : 4u)) {
++                return false;
++            }
++            out.ssa = nir_fsub(&b_, x, ip);
++            return true;
++        }
+         if ((starts_with(op, "air.exp2.") || starts_with(op, "llvm.exp2.")) && a0()) {
+             out.ssa = nir_fexp2(&b_, a0());
+             return true;
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -33,6 +33,15 @@
+ #include <string>
+ #include <string.h>
+ #include <sys/stat.h>
++#if !TARGET_OS_OSX
++#include <execinfo.h>
++#include <libkern/OSCacheControl.h>
++#include <pwd.h>
++#include <sys/sysctl.h>
++#if __has_feature(ptrauth_calls)
++#include <ptrauth.h>
++#endif
++#endif
+ #include <time.h>
+ #include <unistd.h>
+ #include <unordered_map>
+@@ -432,7 +441,17 @@
+         // Sandboxed clients (WebKit.GPU, iconservicesagent) may deny NSTemporaryDirectory() or
+         // /var/tmp while allowing their Darwin user cache dir or NSCachesDirectory container.
+         // Try candidates in priority order and pick the first writable, traversable directory.
+-        NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithCapacity:4];
++        NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithCapacity:6];
++#if !TARGET_OS_OSX
++        // On iOS 27, persist backboardd & system daemon AIR->IR3 caches under Library/Caches
++        // (mobile/tmp is wiped on boot by dirs_cleaner) and allow com.apple.metal sandbox path.
++        if (const struct passwd *pw = getpwuid(getuid()); pw && pw->pw_dir && pw->pw_dir[0]) {
++            const char *prog = getprogname();
++            if (prog && strcmp(prog, "backboardd") == 0) {
++                [candidates addObject:[NSString stringWithFormat:@"%s/Library/Caches/com.apple.backboardd/air-v3", pw->pw_dir]];
++            }
++        }
++#endif
+         NSString *tmp = NSTemporaryDirectory();
+         if (tmp && tmp.length > 0) {
+             [candidates addObject:[tmp stringByAppendingPathComponent:@"NativeAdrenoMetalV2-air-cache"]];
+@@ -443,6 +462,10 @@
+             NSString *dc = [fm stringWithFileSystemRepresentation:darwinCacheBuf
+                                                            length:strlen(darwinCacheBuf)];
+             if (dc && dc.length > 0) {
++#if !TARGET_OS_OSX
++                [candidates addObject:[[dc stringByAppendingPathComponent:@"com.apple.metal"]
++                                          stringByAppendingPathComponent:@"air-v3"]];
++#endif
+                 [candidates addObject:[dc stringByAppendingPathComponent:@"NativeAdrenoMetalV2-air-cache"]];
+             }
+         }
+@@ -1009,6 +1032,11 @@
+     return sLog;
+ }
+ 
++#if !TARGET_OS_OSX
++static std::atomic<io_service_t> gNMV2IosDiagPort{IO_OBJECT_NULL};
++static void nm_v2_ios27_stream_err_if_enabled(const char *msg);
++#endif
++
+ static void nm_v2_oslog_err(const char *fmt, ...) {
+     static std::atomic<uint32_t> sOsLogCount{0};
+     const uint32_t seq = sOsLogCount.fetch_add(1u, std::memory_order_relaxed);
+@@ -1021,6 +1049,9 @@
+     if (n <= 0) return;
+     // Driver messages carry formats, sizes, selectors and error text only, so they are public.
+     os_log(nm_v2_os_log(), "nmv2-err #%u: %{public}s", seq, msg);
++#if !TARGET_OS_OSX
++    nm_v2_ios27_stream_err_if_enabled(msg);
++#endif
+ }
+ 
+ // Log each distinct (code, message) error once per process, so a refusal is visible even when the
+@@ -1186,12 +1217,17 @@
+ }
+ @end
+ 
++#if TARGET_OS_OSX
+ // Private IOGPU discovery base class resolved from IOGPU.framework at link time.
+ // macOS +[IOGPUMetalDevice registerAcceleratorService:] requires MetalPluginClassName to
+ // subclass IOGPUMetalDevice, while the returned device itself is a dynamically subclassed
+ // _MTLDevice so -[IOGPUMetalDevice dealloc] never tears down uninitialized _deviceRef (#179.4).
+ @interface IOGPUMetalDevice : NSObject
+ @end
++#else
++@interface _MTLDevice : NSObject
++@end
++#endif
+ 
+ static NSString *const kNMV2ErrorDomain = @"org.blu-sharky.NativeAdrenoMetalV2";
+ static char kNMV2DeviceStateKey = 0;
+@@ -1204,25 +1240,198 @@
+ }
+ 
+ // Check sibling `NativeAdrenoMetal.publish` marker beside the bundle (Link Contract §1.2).
++// Handles both macOS (`.../NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal`) and
++// iOS flat bundles (`.../NativeAdrenoMetal.bundle/NativeAdrenoMetal`).
+ static BOOL nm_check_publish_marker(void) {
+     Dl_info info{};
+     if (!dladdr((const void *)&nm_check_publish_marker, &info) || !info.dli_fname) {
+         return YES;
+     }
+-    NSString *exePath = [NSString stringWithUTF8String:info.dli_fname];
+-    // .../GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal
+-    NSString *bundleDir = [[[exePath stringByDeletingLastPathComponent]
+-        stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+-    NSString *gpuBundlesDir = [bundleDir stringByDeletingLastPathComponent];
+-    NSString *marker = [gpuBundlesDir stringByAppendingPathComponent:@"NativeAdrenoMetal.publish"];
+-    if (access(marker.fileSystemRepresentation, F_OK) == 0) {
+-        return YES;
++    char path[1024] = {0};
++    snprintf(path, sizeof(path), "%s", info.dli_fname);
++    char *bundle = strstr(path, "/NativeAdrenoMetal.bundle/");
++    if (bundle) {
++        snprintf(bundle + 1, sizeof(path) - (size_t)(bundle + 1 - path), "NativeAdrenoMetal.publish");
++        if (access(path, F_OK) == 0) {
++            return YES;
++        }
+     }
+-    // Also honor explicit env override for standalone CLI harness testing on macOS.
++    // Also honor explicit env override for standalone CLI harness testing.
+     const char *env = getenv("NATIVE_ADRENO_METAL_FORCE_PUBLISH");
+     return (env && env[0] == '1') ? YES : NO;
+ }
+ 
++#if !TARGET_OS_OSX
++static void nm_v2_ios27_mark(io_service_t port, uint32_t code) {
++    if (!port) return;
++    io_connect_t conn = IO_OBJECT_NULL;
++    if (IOServiceOpen(port, mach_task_self(), 0x41470000u | (code & 0xFFFFu), &conn) == KERN_SUCCESS && conn) {
++        IOServiceClose(conn);
++    }
++}
++
++static bool nm_v2_ios27_bootarg_set(const char *key) {
++    char args[1100] = {0};
++    size_t size = sizeof(args) - 1;
++    if (sysctlbyname("kern.bootargs", args, &size, nullptr, 0) != 0) return false;
++    const size_t len = strlen(key);
++    for (const char *at = args; (at = strstr(at, key)); at += len) {
++        if ((at == args || at[-1] == ' ') && (at[len] == '\0' || at[len] == ' ')) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static void nm_v2_ios27_stream_err_if_enabled(const char *msg) {
++    static const bool sEnabled = nm_v2_ios27_bootarg_set("log-gpu=1");
++    if (!sEnabled || !msg || !msg[0]) return;
++    const io_service_t port = gNMV2IosDiagPort.load(std::memory_order_relaxed);
++    if (!port) return;
++    // Strip "driver error N: " / "library error N: " / "pipeline error N: " prefix so the payload fits.
++    if (const char *colon = strstr(msg, ": ")) {
++        msg = colon + 2;
++    }
++    if (strstr(msg, "MTLBinaryArchive is unsupported") ||
++        strncmp(msg, "render encoder err=", 19) == 0 ||
++        strstr(msg, "cubic filtering approximated")) {
++        return;
++    }
++    static std::atomic<uint32_t> sStreamed{0};
++    const uint32_t seq = sStreamed.fetch_add(1u, std::memory_order_relaxed);
++    if (seq >= 6u) return;
++    const char *prog = getprogname();
++    uint32_t ptag = 0xFu;
++    if (prog) {
++        if (strcmp(prog, "backboardd") == 0) ptag = 1u;
++        else if (strncmp(prog, "iconserv", 8) == 0) ptag = 2u;
++        else if (strncmp(prog, "Mercury", 7) == 0) ptag = 3u;
++        else if (strncmp(prog, "Photos", 6) == 0) ptag = 4u;
++        else if (strncmp(prog, "Weather", 7) == 0) ptag = 5u;
++        else if (strncmp(prog, "Spring", 6) == 0) ptag = 6u;
++        else if (strncmp(prog, "Widget", 6) == 0) ptag = 7u;
++    }
++    auto emit12 = [port, ptag](uint32_t tagSeq, const char *s) {
++        static os_unfair_lock sStreamLock = OS_UNFAIR_LOCK_INIT;
++        char buf[16] = {};
++        snprintf(buf, sizeof(buf), "%.12s", s);
++        os_unfair_lock_lock(&sStreamLock);
++        nm_v2_ios27_mark(port, 0x5000u | (ptag << 8) | (tagSeq & 0xFFu));
++        for (size_t i = 0; i < 12u; i += 2u) {
++            uint8_t c0 = (uint8_t)buf[i] & 0x7Fu;
++            uint8_t c1 = (uint8_t)buf[i + 1u] & 0x7Fu;
++            if (c0 < 0x20u) c0 = ' ';
++            if (c1 < 0x20u) c1 = ' ';
++            nm_v2_ios27_mark(port, ((uint32_t)c0 << 7) | (uint32_t)c1);
++        }
++        os_unfair_lock_unlock(&sStreamLock);
++    };
++    std::string full(msg, std::min<size_t>(strlen(msg), 60u));
++    emit12(seq, full.c_str());
++    for (uint32_t part = 1u; part < 4u && part * 12u < full.size(); ++part) {
++        std::string chunk = full.substr(part * 12u, 12u);
++        const uint32_t tag = (part << 6) | seq;
++        const int64_t delayMs = (int64_t)(1200 + (seq * 4 + part) * 1300);
++        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC),
++                       dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
++            emit12(tag, chunk.c_str());
++        });
++    }
++}
++
++static bool nm_v2_ios27_read_task(uintptr_t address, void *out, size_t size) {
++    vm_size_t got = 0;
++    return vm_read_overwrite(mach_task_self(), address, size, (vm_address_t)out, &got) == KERN_SUCCESS && got == size;
++}
++
++static bool nm_v2_ios27_write_task(uintptr_t address, const void *data, size_t size) {
++    return vm_write(mach_task_self(), address, (vm_offset_t)data, (mach_msg_type_number_t)size) == KERN_SUCCESS;
++}
++
++static uint32_t nm_v2_ios27_patch_fb_branch(uintptr_t site) {
++    uint32_t word = 0;
++    if (!nm_v2_ios27_read_task(site, &word, sizeof(word))) return 0x6E40u;
++    if (word == 0xd503201fu) return 0x6E42u;
++    if (word != 0x37000608u) return 0x6E41u;
++    const vm_address_t page = site & ~(uintptr_t)(vm_page_size - 1);
++    if (vm_protect(mach_task_self(), page, vm_page_size, FALSE,
++                   VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
++        return 0x6E51u;
++    }
++    const uint32_t nop = 0xd503201fu;
++    const bool wrote = vm_write(mach_task_self(), site, (vm_offset_t)&nop, sizeof(nop)) == KERN_SUCCESS;
++    const bool restored = vm_protect(mach_task_self(), page, vm_page_size, FALSE,
++                                     VM_PROT_READ | VM_PROT_EXECUTE) == KERN_SUCCESS;
++    sys_icache_invalidate((void *)site, sizeof(nop));
++    if (!wrote) return 0x6E52u;
++    if (!restored) return 0x6E53u;
++    return 0x6E42u;
++}
++
++// Configure iOS 27 (24A446) CoreAnimation / QuartzCore framebuffer format & pacing once per process.
++static void nm_v2_ios27_prepare_process(io_service_t port) {
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        CFPreferencesSetAppValue(CFSTR("CAEnableIOSurfaceCompression"), kCFBooleanFalse,
++                                 kCFPreferencesCurrentApplication);
++        CFPreferencesSetAppValue(CFSTR("CAEnableFramebufferCompression"), kCFBooleanFalse,
++                                 kCFPreferencesCurrentApplication);
++        const char *prog = getprogname();
++        const bool isBackboard = (prog && strcmp(prog, "backboardd") == 0);
++        if (!isBackboard) return;
++
++        setenv("CA_DISABLE_FRAMEBUFFER_COMPRESSION", "1", 1);
++        setenv("CA_DISPLAY_EDR_HEADROOM", "1", 1);
++        setenv("CA_FP16_MIN_HEADROOM", "1e30", 1);
++        setenv("CA_ALLOW_EDR_MIRRORING", "0", 1);
++
++#if defined(__arm64e__)
++        // 24A446 QuartzCore framebuffer_pixel_format BGRA guard (matches xigua verified Route 2 path).
++        // Compute QuartzCore's dyld slide via _dyld_get_image_vmaddr_slide (zero xpaci).
++        intptr_t qcSlide = 0;
++        bool foundQc = false;
++        const uint32_t imgCount = _dyld_image_count();
++        for (uint32_t i = 0; i < imgCount; ++i) {
++            const char *iname = _dyld_get_image_name(i);
++            if (!iname) continue;
++            const char *tail = strstr(iname, "/QuartzCore.framework/");
++            if (tail && strcmp(tail, "/QuartzCore.framework/QuartzCore") == 0) {
++                qcSlide = _dyld_get_image_vmaddr_slide(i);
++                foundQc = true;
++                break;
++            }
++        }
++        if (foundQc) {
++            const uintptr_t slide = (uintptr_t)qcSlide;
++            const float one = 1.0f;
++            const float never = 1e30f;
++            const uint8_t off = 0u;
++            nm_v2_ios27_mark(port, nm_v2_ios27_write_task(0x1e7021014ULL + slide, &one, sizeof(one)) ? 0x6E01u : 0x6EF1u);
++            nm_v2_ios27_mark(port, nm_v2_ios27_write_task(0x1e7021104ULL + slide, &never, sizeof(never)) ? 0x6E02u : 0x6EF2u);
++            nm_v2_ios27_mark(port, nm_v2_ios27_write_task(0x1e702116cULL + 156ULL + slide, &off, sizeof(off)) ? 0x6E03u : 0x6EF3u);
++            if (nm_v2_ios27_bootarg_set("fb-bgra=1") || nm_v2_ios27_bootarg_set("sheng-fb-bgra=1")) {
++                nm_v2_ios27_mark(port, nm_v2_ios27_patch_fb_branch(0x184461928ULL + slide));
++            }
++        }
++#endif
++        // Enable CA_FORCE_TRIPLE_BUFFERED_LATENCY for 120 Hz pacing on xigua iOS 27.
++        auto setOption = reinterpret_cast<void (*)(unsigned, bool)>(dlsym(RTLD_DEFAULT, "CASetDebugOption"));
++        auto optionName = reinterpret_cast<const char *(*)(unsigned)>(dlsym(RTLD_DEFAULT, "CAGetDebugOptionEnvVariableName"));
++        if (setOption && optionName) {
++            for (unsigned i = 0; i < 1024u; ++i) {
++                const char *name = optionName(i);
++                if (!name) break;
++                if (strcmp(name, "CA_FORCE_TRIPLE_BUFFERED_LATENCY") == 0) {
++                    setOption(i, true);
++                    nm_v2_ios27_mark(port, 0x6E31u);
++                    break;
++                }
++            }
++        }
++    });
++}
++#endif
++
+ // Strict Phase 5 `import ro` allowlist: ONLY map imported IOSurface textures GPU read-only
+ // when caller explicitly declares read/view-only usage (never Unknown=0, RenderTarget,
+ // ShaderWrite, ShaderAtomic, or unfamiliar SPI bits).
+@@ -7055,6 +7264,7 @@
+     NSData *_metallibData;
+     id _appleLibrary;
+     NSMutableDictionary<NSString *, NMV2Function *> *_functions;
++    NSMutableArray<NSString *> *_externFunctionNames;
+     BOOL _shaderValidationEnabled;
+     NSString *_overrideTriple;
+     // From the MTLCompileOptions a source library was compiled with.
+@@ -7874,8 +8084,12 @@
+                                                               error:(NSError **)error;
+ @end
+ 
+-// Principal discovery shell (`MetalPluginClassName` in Info.plist).
++// Principal discovery shell (`MetalPluginClassName` / `NSPrincipalClass` in Info.plist).
++#if TARGET_OS_OSX
+ @interface NativeAdrenoMetalDevice : IOGPUMetalDevice
++#else
++@interface NativeAdrenoMetalDevice : _MTLDevice
++#endif
+ - (instancetype)initWithAcceleratorPort:(io_service_t)port;
+ @end
+ 
+@@ -10846,7 +11060,10 @@
+         if (outBoundOffset) *outBoundOffset = offset;
+         return nm_a740_pack_ubo_descriptor(va, sz, outSlotDwords);
+     }
+-    if (!cmdBuf || !buf->_res.cpu_ptr || offset > buf->_length || sz > (uint64_t)(buf->_length - offset)) {
++    if (!cmdBuf || offset > buf->_length || sz > (uint64_t)(buf->_length - offset)) {
++        return NM_EMIT_ERR_INVALID_ALIGNMENT;
++    }
++    if (!buf->_res.cpu_ptr && ((offset & 3ULL) != 0ULL || !cmdBuf->_batch)) {
+         return NM_EMIT_ERR_INVALID_ALIGNMENT;
+     }
+     // Bound single UBO staging size to A740 max UBO (64 KiB * 16 = 1 MiB, or cap at 256 KiB).
+@@ -10857,7 +11074,7 @@
+         nm_v2_cb_has_write_to_buffer_in_current_batch(st, cmdBuf, buf, offset, (uint64_t)copyBytes);
+     const BOOL writtenInSameCB =
+         writtenInCurrentBatch || nm_v2_cb_has_write_to_buffer(st, cmdBuf, buf, offset, (uint64_t)copyBytes);
+-    BOOL needsDeferredStage = NO;
++    BOOL needsDeferredStage = (!buf->_res.cpu_ptr) ? YES : NO;
+     // #510 F9: Any IOSurface or `bytesNoCopy` host-import buffer (`_physRange.byteExtent > 0`) can
+     // alias another live import token with `GpuDirty` state; route unaligned UBOs through submit-time
+     // alias-aware staging (Path 1 GPU blit or Path 2 `NMV2DeferredUboCopy`) instead of encode-time read!
+@@ -11032,8 +11249,46 @@
+             if (outBoundOffset) *outBoundOffset = 0ULL;
+             return nm_a740_pack_ubo_descriptor(deferredStage->_res.gpu_va, (uint64_t)copyBytes, outSlotDwords);
+         }
+-        // Inside an open render pass where `buf` was written in THIS SAME batch, we cannot safely
+-        // CPU-read bytes not yet executed by GPU.
++        // Path 3: Inside an open render pass where `buf` was written in THIS SAME batch (or is a
++        // private GPU-only buffer) and offset is dword-aligned -> insert an ordered GPU buffer blit
++        // immediately before this render pass's BeginPass in `cmdBuf->_batch`.
++        const size_t blitBytes = (copyBytes + 3u) & ~((size_t)3u);
++        if (inRenderPass && cmdBuf && cmdBuf->_batch &&
++            (offset & 3ULL) == 0ULL && blitBytes > 0u &&
++            offset + (uint64_t)blitBytes <= buf->_res.size_bytes) {
++            std::vector<NMV2CmdPhysAccess> uboAcc;
++            nm_v2_append_buffer_subrange_access(uboAcc, buf, offset, (uint64_t)copyBytes, NO);
++            if (![cmdBuf _recordCommandAccesses:uboAcc allowSplit:NO outDidSplit:nullptr]) {
++                return NM_EMIT_ERR_INVALID_ARGUMENT;
++            }
++            NMV2TransientBO *gpuStage = nm_v2_alloc_transient_bo_ex(
++                device, NM_RES_BUFFER, nullptr, 0, allocBytes, NO);
++            if (!gpuStage || gpuStage->_res.gpu_va == 0ULL) {
++                return NM_EMIT_ERR_INVALID_ARGUMENT;
++            }
++            nm_v2_resource_mark_cpu_written(st->_dev, gpuStage->_res.token_id,
++                                            gpuStage->_res.token_generation,
++                                            gpuStage->_res.token_kind,
++                                            gpuStage->_res.token_flags);
++            const int32_t brc = nm_v2_batch_blit_copy_buffer_before_active_pass(
++                cmdBuf->_batch,
++                buf->_res.token_id, buf->_res.token_generation,
++                buf->_res.token_kind, buf->_res.token_flags, offset,
++                gpuStage->_res.token_id, gpuStage->_res.token_generation,
++                gpuStage->_res.token_kind, gpuStage->_res.token_flags, 0ULL,
++                (uint64_t)blitBytes);
++            if (brc != NM_V2_OK) {
++                return NM_EMIT_ERR_INVALID_ARGUMENT;
++            }
++            NMV2_LOCK(cmdBuf) {
++                [cmdBuf->_retainedObjects addObject:gpuStage];
++                [cmdBuf->_retainedObjects addObject:buf];
++            }
++            cmdBuf->_hasGpuCommands = YES;
++            *outBoundRes = gpuStage->_res;
++            if (outBoundOffset) *outBoundOffset = 0ULL;
++            return nm_a740_pack_ubo_descriptor(gpuStage->_res.gpu_va, (uint64_t)copyBytes, outSlotDwords);
++        }
+         return NM_EMIT_ERR_INVALID_ALIGNMENT;
+     }
+     // #510 P5-11: All aliasable (`_physRange.byteExtent > 0`) buffers already took the deferred
+@@ -12776,7 +13031,7 @@
+ - (MTLLibraryType)type { return _libraryType; }
+ - (NSString *)installName { return _installName; }
+ - (NSArray<NSString *> *)functionNames { return _functions.allKeys ?: @[]; }
+-- (NSArray<NSString *> *)externFunctionNames { return @[]; }
++- (NSArray<NSString *> *)externFunctionNames { return _externFunctionNames ?: @[]; }
+ - (NSData *)bitcodeData { return _metallibData; }
+ - (BOOL)shaderValidationEnabled { return _shaderValidationEnabled; }
+ - (void)setShaderValidationEnabled:(BOOL)enabled { _shaderValidationEnabled = enabled; }
+@@ -17408,7 +17663,7 @@
+ - (void)useResidencySets:(const id<MTLResidencySet> __nonnull [__nonnull])residencySets count:(NSUInteger)count {
+     if (_cmdBuf) [_cmdBuf useResidencySets:residencySets count:count];
+ }
+-- (void)synchronizeResource:(id<MTLResource>)resource {
++- (void)_nmSyncResource:(id<MTLResource>)resource {
+     // Pass D1/D2 P1 + #510 P1 #5 / P2 #17: Emit barrier even when _hasGpuCommands == NO to sync prior CBs,
+     // and seal any pending shadow write for `resource` (checking BOTH plane 0 and plane 1!) so CPU access sees published data.
+     if (_cmdBuf && _cmdBuf->_batch) {
+@@ -17456,19 +17711,23 @@
+         }
+     }
+ }
++- (void)synchronizeResource:(id<MTLResource>)resource {
++    [self _nmSyncResource:resource];
++}
+ - (void)synchronizeTexture:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {
+     (void)slice; (void)level;
+-    [self synchronizeResource:texture];
++    [self _nmSyncResource:texture];
+ }
+ - (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture { (void)texture; }
+ - (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {
+     (void)texture; (void)slice; (void)level;
+ }
+ - (void)optimizeContentsForCPUAccess:(id<MTLTexture>)texture {
+-    [self synchronizeResource:texture];
++    [self _nmSyncResource:texture];
+ }
+ - (void)optimizeContentsForCPUAccess:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level {
+-    [self synchronizeTexture:texture slice:slice level:level];
++    (void)slice; (void)level;
++    [self _nmSyncResource:texture];
+ }
+ - (void)optimizeContentsForTexture:(id<MTLTexture>)texture readAccessPattern:(NSInteger)pattern readAccessor:(NSInteger)accessor {
+     (void)texture; (void)pattern; (void)accessor;
+@@ -20797,11 +21056,12 @@
+ - (void)setStencilStoreActionOptions:(MTLStoreActionOptions)storeActionOptions { (void)storeActionOptions; }
+ - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {
+     if (!_ended && _cmdBuf && _cmdBuf->_batch) {
+-        // nm03 OPT-NM1: A fragment-only MTLBarrierScopeRenderTargets barrier (or textureBarrier)
++        // nm03 OPT-NM1: A fragment-only MTLBarrierScopeRenderTargets (1<<2) barrier (or textureBarrier)
+         // synchronizes framebuffer-fetch reads inside GMEM without flushing to DDR (flush_cache=2
+         // -> fb_fetch_only=true). Any general/vertex/buffer/texture barrier stays full SYSMEM flush.
++        static constexpr MTLBarrierScope kNMV2BarrierScopeRenderTargets = (MTLBarrierScope)(1UL << 2);
+         const BOOL fbFetchOnly =
+-            (scope == MTLBarrierScopeRenderTargets) &&
++            (scope == kNMV2BarrierScopeRenderTargets) &&
+             (after == MTLRenderStageFragment) &&
+             (before == MTLRenderStageFragment);
+         const int32_t rc = nm_v2_batch_barrier(_cmdBuf->_batch, fbFetchOnly ? 2u : 1u, 1u);
+@@ -20819,11 +21079,15 @@
+     (void)resources; (void)count;
+     [self memoryBarrierWithScope:MTLBarrierScopeBuffers afterStages:after beforeStages:before];
+ }
+-- (void)textureBarrier {
+-    [self memoryBarrierWithScope:MTLBarrierScopeRenderTargets
++- (void)_nmTextureBarrier {
++    static constexpr MTLBarrierScope kNMV2BarrierScopeRenderTargets = (MTLBarrierScope)(1UL << 2);
++    [self memoryBarrierWithScope:kNMV2BarrierScopeRenderTargets
+                      afterStages:MTLRenderStageFragment
+                     beforeStages:MTLRenderStageFragment];
+ }
++- (void)textureBarrier {
++    [self _nmTextureBarrier];
++}
+ - (void)useResourceGroup:(id)group usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages {
+     if (![group isKindOfClass:[NMV2ResourceGroup class]]) return;
+     NMV2ResourceGroup *rg = (NMV2ResourceGroup *)group;
+@@ -21794,8 +22058,11 @@
+                             : nm_a740_pack_buffer_descriptor(va, sz, slotPtr(NM_A740_SLOT_BUFFER_BASE + slot)));
+                     if (pst != NM_EMIT_OK) {
+                         [self _recordError:NM_V2_ERR_INVALID_ARG
+-                                   message:[NSString stringWithFormat:@"graphics set %u buffer slot %u descriptor pack failed (status=%d, va=0x%llx, sz=%llu)",
+-                                                                      bindlessSlot, slot, (int)pst, (unsigned long long)va, (unsigned long long)sz]];
++                                   message:[NSString stringWithFormat:@"gfx s%u b%u st=%d u=%u c=%u va=0x%llx sz=%llu",
++                                                                      bindlessSlot, slot, (int)pst,
++                                                                      (unsigned)(isUbo ? 1u : 0u),
++                                                                      (unsigned)(chosenBuf ? (chosenBuf->_res.cpu_ptr ? 2u : 1u) : 0u),
++                                                                      (unsigned long long)va, (unsigned long long)sz]];
+                         return NO;
+                     }
+                     if (hasChosenRes) {
+@@ -23227,7 +23494,7 @@
+     [self memoryBarrierWithScope:MTLBarrierScopeBuffers afterStages:after beforeStages:before];
+ }
+ - (void)textureBarrier {
+-    [self _push:^(NMV2RenderCommandEncoder *e) { [e textureBarrier]; }];
++    [self _push:^(NMV2RenderCommandEncoder *e) { [e _nmTextureBarrier]; }];
+ }
+ - (void)endEncoding {
+     _ended = YES;
+@@ -23421,7 +23688,17 @@
+     return (st && st->_devInfo.chip_id == NM_ADRENO750_CHIP_ID) ? @"Adreno750" : @"Adreno740";
+ }
+ - (BOOL)supportsFeatureSet:(NSUInteger)featureSet {
++#if !TARGET_OS_OSX
++    // iOS 27: MTLFeatureSet_iOS_GPUFamily1_v1 (0) through iOS_GPUFamily5_v1 (16).
++    // CoreImage (CIMetalDeviceIsSupported) and UIKit/Poster extensions query legacy iOS feature sets.
++    static const uint8_t kIosFamilies[] = {1, 2, 1, 2, 3, 1, 2, 3, 1, 2, 3, 4, 1, 2, 3, 4, 5};
++    if (featureSet < sizeof(kIosFamilies)) {
++        return [self supportsFamily:(MTLGPUFamily)(MTLGPUFamilyApple1 + kIosFamilies[featureSet] - 1)];
++    }
++    return NO;
++#else
+     return (featureSet >= 10000 && featureSet <= 10005);
++#endif
+ }
+ - (BOOL)deviceSupportsFeatureSet:(NSUInteger)featureSet {
+     return [self supportsFeatureSet:featureSet];
+@@ -23758,6 +24035,25 @@
+ - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
+ - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
+     switch (gpuFamily) {
++#if !TARGET_OS_OSX
++        // iOS 27: CoreImage (CIMetalDeviceIsSupported) requires Apple2 and QuartzCore/Poster
++        // extensions require Apple1..3. Do NOT claim Apple4+ (imageblock / tile shaders) and
++        // withhold Apple3 from RenderBox.framework (which requires Apple tile/imageblock ops on Apple3+).
++        case MTLGPUFamilyApple1:
++        case MTLGPUFamilyApple2:
++            return YES;
++        case MTLGPUFamilyApple3: {
++            void *bt[2] = {nullptr, nullptr};
++            if (backtrace(bt, 2) >= 2 && bt[1]) {
++                Dl_info caller{};
++                if (dladdr(bt[1], &caller) && caller.dli_fname &&
++                    strstr(caller.dli_fname, "/RenderBox.framework/")) {
++                    return NO;
++                }
++            }
++            return YES;
++        }
++#endif
+         case MTLGPUFamilyCommon1:
+         case MTLGPUFamilyCommon2:
+         case MTLGPUFamilyCommon3:
+@@ -25685,6 +25981,7 @@
+     lib->_device = (id<MTLDevice>)self;
+     lib->_metallibData = compactData;
+     lib->_functions = [[NSMutableDictionary alloc] initWithCapacity:count];
++    lib->_externFunctionNames = [[NSMutableArray alloc] init];
+     for (uint32_t i = 0; i < count; ++i) {
+         NSString *fnName = [NSString stringWithUTF8String:funcs[i].name];
+         if (!fnName || fnName.length == 0) continue;
+@@ -25698,6 +25995,9 @@
+             case NM_AIR_STAGE_COMPUTE:  fn->_functionType = MTLFunctionTypeKernel; break;
+             default:                    fn->_functionType = MTLFunctionTypeVisible; break;
+         }
++        if (funcs[i].stage == 5) {
++            [lib->_externFunctionNames addObject:fnName];
++        }
+         memcpy(fn->_bitCodeHash, funcs[i].sha256, 32);
+         lib->_functions[fnName] = fn;
+     }
+@@ -27950,6 +28250,9 @@
+     }
+     return pso;
+ }
++- (void)initFeatureQueries {}
++- (void)initGPUFamilySupport {}
++- (void)initWorkarounds {}
+ 
+ - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
+                                                            options:(MTLPipelineOption)options
+@@ -28491,6 +28794,7 @@
+ @implementation NativeAdrenoMetalDevice
+ 
+ - (instancetype)initWithAcceleratorPort:(io_service_t)port {
++#if TARGET_OS_OSX
+     // Keep this IOGPUMetalDevice discovery shell alive forever because -[IOGPUMetalDevice dealloc]
+     // crashes tearing down uninitialized _deviceRef state when IOGPUMetalDevice's own private
+     // initializer was not run. The registered Metal device returned to callers is our separate
+@@ -28502,15 +28806,50 @@
+     NMV2_LOCK_RAW(sKeptShellsLock) {
+         [keptShells addObject:self];
+     }
++#else
++    self = [super init];
++    if (!self) {
++        return nil;
++    }
++#endif
+ 
+     if (!port || !nm_check_publish_marker()) {
+         return nil;
+     }
++#if !TARGET_OS_OSX
++    if (gNMV2IosDiagPort.load(std::memory_order_relaxed) == IO_OBJECT_NULL) {
++        IOObjectRetain(port);
++        io_service_t expected = IO_OBJECT_NULL;
++        if (!gNMV2IosDiagPort.compare_exchange_strong(expected, port, std::memory_order_relaxed)) {
++            IOObjectRelease(port);
++        }
++    }
++    const char *prog = getprogname();
++    const bool isBackboard = (prog && strcmp(prog, "backboardd") == 0);
++    if (isBackboard) nm_v2_ios27_mark(port, 0x6800u);
++    nm_v2_ios27_prepare_process(port);
++#endif
+     NMV2DeviceState *state = [[NMV2DeviceState alloc] initWithAcceleratorPort:port];
+     if (!state) {
++#if !TARGET_OS_OSX
++        if (isBackboard) nm_v2_ios27_mark(port, 0x68f2u);
++#endif
+         return nil;
+     }
+-    return (NativeAdrenoMetalDevice *)nm_v2_make_metal_device(state);
++    id deviceObj = nm_v2_make_metal_device(state);
++    if (!deviceObj) {
++#if !TARGET_OS_OSX
++        if (isBackboard) nm_v2_ios27_mark(port, 0x68f2u);
++#endif
++        return nil;
++    }
++#if !TARGET_OS_OSX
++    if (isBackboard) {
++        nm_v2_ios27_mark(port, 0x6802u);
++        nm_v2_ios27_mark(port, 0x6803u);
++    }
++#endif
++    return (NativeAdrenoMetalDevice *)deviceObj;
+ }
+ 
+ @end
+--- a/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h
++++ b/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h
+@@ -176,6 +176,10 @@
+                                      uint16_t src_kind, uint16_t src_flags, uint64_t src_offset,
+                                      uint64_t dst_id, uint32_t dst_gen, uint16_t dst_kind,
+                                      uint16_t dst_flags, uint64_t dst_offset, uint64_t size_bytes);
++int32_t nm_v2_batch_blit_copy_buffer_before_active_pass(
++    NmV2CommandBatch *batch, uint64_t src_id, uint32_t src_gen, uint16_t src_kind,
++    uint16_t src_flags, uint64_t src_offset, uint64_t dst_id, uint32_t dst_gen,
++    uint16_t dst_kind, uint16_t dst_flags, uint64_t dst_offset, uint64_t size_bytes);
+ int32_t nm_v2_batch_blit_copy_texture(NmV2CommandBatch *batch, uint64_t src_id, uint32_t src_gen,
+                                       uint16_t src_kind, uint16_t src_flags, uint64_t dst_id,
+                                       uint32_t dst_gen, uint16_t dst_kind, uint16_t dst_flags,
+--- a/rust/backend-xnu-adreno/src/transport.rs
++++ b/rust/backend-xnu-adreno/src/transport.rs
+@@ -83,7 +83,7 @@
+ // ============================================================================
+ // Real macOS / XNU IOKit Transport (`AGXAccelerator` open type 0x4147)
+ // ============================================================================
+-#[cfg(target_os = "macos")]
++#[cfg(any(target_os = "macos", target_os = "ios"))]
+ pub mod iokit {
+     use core::ptr::{read_volatile, write_volatile};
+     use core::sync::atomic::{fence, Ordering};
+--- a/rust/metal-plan/src/batch_builder.rs
++++ b/rust/metal-plan/src/batch_builder.rs
+@@ -1747,6 +1747,37 @@
+         });
+     }
+ 
++    /// Insert a GPU buffer copy strictly before the currently open render pass (`BeginPass`),
++    /// allowing an unaligned UBO staged inside a render pass to observe prior GPU writes in the
++    /// same batch without invalidating 3D/GMEM pass state.
++    pub fn blit_copy_buffer_before_active_pass(
++        &mut self,
++        src: NmResourceToken,
++        src_offset: u64,
++        dst: NmResourceToken,
++        dst_offset: u64,
++        size_bytes: u64,
++    ) {
++        self.explicit_leases.add(src, ACCESS_READ);
++        self.explicit_leases.add(dst, ACCESS_WRITE);
++        let op = PlannedOp::BlitCopyBuffer {
++            src,
++            src_offset,
++            dst,
++            dst_offset,
++            size_bytes,
++        };
++        if self.active_pass_id != 0 {
++            if let Some(bp_idx) = self.ops.iter().rposition(|o| {
++                matches!(o, PlannedOp::BeginPass { pass_id, .. } if *pass_id == self.active_pass_id)
++            }) {
++                self.ops.insert(bp_idx, op);
++                return;
++            }
++        }
++        self.ops.push(op);
++    }
++
+     pub fn blit_clear_texture(&mut self, dst: NmResourceToken, clear_rgba_u32: [u32; 4]) {
+         self.explicit_leases.add(dst, ACCESS_WRITE);
+         self.ops.push(PlannedOp::BlitClearTexture {
+--- a/rust/native-metal-v2-ffi/src/lib.rs
++++ b/rust/native-metal-v2-ffi/src/lib.rs
+@@ -11,7 +11,7 @@
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::Mutex;
+ 
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ use backend_xnu_adreno::IbSubmitSegment;
+ use backend_xnu_adreno::{Ib2Patch, ScopedImportAccess, XnuAdrenoBackend};
+ use metal_plan::{
+@@ -39,7 +39,7 @@
+ const DESKTOP_MAX_DWORDS_PER_IB: u32 = 1_000_000; // ~3.8 MiB per IB segment (fits 20-bit CP_INDIRECT_BUFFER)
+ const DESKTOP_MAX_BO_REFS_PER_IB: u32 = 65_536;
+ const DESKTOP_MAX_RELOCS_PER_IB: u32 = 1_048_576;
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ const DESKTOP_MAX_SEGMENTS: u32 = 128;
+ 
+ /// Desktop macOS resident memory quota for `ResourceRegistry` (OPD2404 has 14.3 GiB unified RAM;
+@@ -51,9 +51,9 @@
+ const DESKTOP_MAX_RECLAIMABLE_POOL_BYTES: u64 = 256 * 1024 * 1024;
+ const DESKTOP_MAX_BINDLESS_DESCRIPTORS: u32 = 131_072;
+ 
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ type ActiveTransport = backend_xnu_adreno::transport::iokit::IoKitAdrenoTransport;
+-#[cfg(any(not(target_os = "macos"), test, feature = "host-mock"))]
++#[cfg(any(not(any(target_os = "macos", target_os = "ios")), test, feature = "host-mock"))]
+ type ActiveTransport = backend_xnu_adreno::transport::MockXnuTransport;
+ 
+ // Direct C ABI symbols provided by `libpm4_a740.a` and `libcompiler_shim.a` when linked into
+@@ -63,10 +63,10 @@
+ #[allow(dead_code)]
+ const NM_PM4_EMIT_FLAG_NO_RELOC_TABLES: u32 = 1 << 1;
+ 
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ const NM_PM4_LRZ_MAX_SLOTS: usize = 4;
+ 
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ #[repr(C)]
+ #[derive(Debug, Clone, Copy, Default)]
+ struct NmPm4LrzSlot {
+@@ -84,7 +84,7 @@
+     reserved: u32,
+ }
+ 
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ #[repr(C)]
+ #[derive(Debug, Clone, Copy, Default)]
+ struct NmPm4LrzTracker {
+@@ -94,7 +94,7 @@
+     slots: [NmPm4LrzSlot; NM_PM4_LRZ_MAX_SLOTS],
+ }
+ 
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ #[repr(C)]
+ struct NmPm4EmitConfig {
+     max_dwords_per_ib: u32,
+@@ -118,7 +118,7 @@
+     ib2_word_count: u32,
+ }
+ 
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ #[repr(C)]
+ struct NmPm4SegmentedResult {
+     words: *mut u32,
+@@ -150,7 +150,7 @@
+ /// generation, u32 status, then the `NmPm4EmitConfig` fields (max dwords, BO refs, relocs, segments,
+ /// chip id, flags) as u32, then the raw CommandBatch bytes. Sandboxed processes that cannot write
+ /// the cache directory simply skip the dump.
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ fn emit_failure_detail(rc: i32, batch: &[u8], as_gen: u64, cfg: &NmPm4EmitConfig) -> String {
+     use std::io::Write;
+     use std::sync::atomic::{AtomicU32, Ordering};
+@@ -198,7 +198,7 @@
+     out
+ }
+ 
+-#[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+ unsafe extern "C" {
+     fn nm_pm4_a740_emit_batch_inprocess(
+         batch_bytes: *const u8,
+@@ -605,17 +605,17 @@
+     /// Highest fence value already retired in `DeviceInner` (0-lock fast-path return for `nm_v2_wait_fence`).
+     retired_fence: AtomicU64,
+     /// Immutable kernel wait-fence handle `(connect, selector)` for unlocked `WAIT_FENCE` syscalls.
+-    #[cfg(all(target_os = "macos", not(test)))]
++    #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+     wait_fence_handle: Option<(u32, u32)>,
+-    #[cfg(all(target_os = "macos", not(test)))]
++    #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+     queue_id: u32,
+-    #[cfg(all(target_os = "macos", not(test)))]
++    #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+     status_page_ptr: Option<usize>,
+     /// Leaf lock (always acquired AFTER `inner` if nested, never before) for lock-free-to-`inner`
+     /// `nm_v2_resource_mark_cpu_written` queuing, drained at commit / CPU-read / destroy boundaries.
+     pending_cpu_writes: Mutex<Vec<NmResourceToken>>,
+     /// Cross-pass persistent Hardware LRZ slot tracker (acquired ONLY unlocked in Phase 2).
+-    #[cfg(all(target_os = "macos", not(test)))]
++    #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+     lrz_tracker: Mutex<NmPm4LrzTracker>,
+     inner: Mutex<DeviceInner>,
+ }
+@@ -676,11 +676,11 @@
+     };
+     let device_id = NEXT_DEVICE_ID.fetch_add(1, Ordering::Relaxed);
+     let chip_id = backend.device_info().chip_id;
+-    #[cfg(all(target_os = "macos", not(test)))]
++    #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+     let wait_fence_handle = backend.transport().wait_fence_handle();
+-    #[cfg(all(target_os = "macos", not(test)))]
++    #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+     let queue_id = backend.queue_id() as u32;
+-    #[cfg(all(target_os = "macos", not(test)))]
++    #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+     let status_page_ptr = backend.status_page_raw_ptr();
+     let registry = ResourceRegistry::new(backend.address_space_generation(), limits);
+     let dev = Box::new(NmV2Device {
+@@ -688,14 +688,14 @@
+         chip_id,
+         next_batch_id: AtomicU64::new(1),
+         retired_fence: AtomicU64::new(0),
+-        #[cfg(all(target_os = "macos", not(test)))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+         wait_fence_handle,
+-        #[cfg(all(target_os = "macos", not(test)))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+         queue_id,
+-        #[cfg(all(target_os = "macos", not(test)))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+         status_page_ptr,
+         pending_cpu_writes: Mutex::new(Vec::with_capacity(64)),
+-        #[cfg(all(target_os = "macos", not(test)))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+         lrz_tracker: Mutex::new(NmPm4LrzTracker::default()),
+         inner: Mutex::new(DeviceInner {
+             backend,
+@@ -740,14 +740,14 @@
+         unsafe {
+             *out_dev = core::ptr::null_mut();
+         }
+-        #[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+         let transport = match backend_xnu_adreno::transport::iokit::IoKitAdrenoTransport::open(
+             accelerator_port,
+         ) {
+             Ok(t) => t,
+             Err(_) => return NM_V2_ERR_BACKEND,
+         };
+-        #[cfg(any(not(target_os = "macos"), test, feature = "host-mock"))]
++        #[cfg(any(not(any(target_os = "macos", target_os = "ios")), test, feature = "host-mock"))]
+         let transport = {
+             let _ = accelerator_port;
+             backend_xnu_adreno::transport::MockXnuTransport::default()
+@@ -2273,7 +2273,7 @@
+         let mrt_pl = ext.map(|e| e.to_payload());
+         drop(g);
+ 
+-        #[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+         {
+             let st = unsafe {
+                 nm_pm4_a740_compile_pso_draw_state(
+@@ -2292,7 +2292,7 @@
+                 NM_V2_ERR_EMIT
+             }
+         }
+-        #[cfg(not(all(target_os = "macos", not(test), not(feature = "host-mock"))))]
++        #[cfg(not(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock"))))]
+         {
+             let _ = (&pso_pl, &mrt_pl, &link, &ext2_opt);
+             // Non-macOS / `cargo test` deterministic mock (real C++ compiler is verified by
+@@ -2530,6 +2530,40 @@
+ }
+ 
+ #[unsafe(no_mangle)]
++pub extern "C" fn nm_v2_batch_blit_copy_buffer_before_active_pass(
++    batch: *mut NmV2CommandBatch,
++    src_id: u64,
++    src_gen: u32,
++    src_kind: u16,
++    src_flags: u16,
++    src_offset: u64,
++    dst_id: u64,
++    dst_gen: u32,
++    dst_kind: u16,
++    dst_flags: u16,
++    dst_offset: u64,
++    size_bytes: u64,
++) -> i32 {
++    guard_ffi(|| {
++        if batch.is_null() || src_id == 0 || dst_id == 0 {
++            return NM_V2_ERR_INVALID_ARG;
++        }
++        let b = unsafe { &*batch };
++        let Ok(mut p) = b.plan.lock() else {
++            return NM_V2_ERR_FAULT;
++        };
++        p.blit_copy_buffer_before_active_pass(
++            token_from_raw(src_id, src_gen, src_kind, src_flags),
++            src_offset,
++            token_from_raw(dst_id, dst_gen, dst_kind, dst_flags),
++            dst_offset,
++            size_bytes,
++        );
++        NM_V2_OK
++    })
++}
++
++#[unsafe(no_mangle)]
+ pub extern "C" fn nm_v2_batch_blit_copy_texture(
+     batch: *mut NmV2CommandBatch,
+     src_id: u64,
+@@ -6425,7 +6459,7 @@
+             } else {
+                 core::mem::take(&mut g.pending_lrz_invalidations)
+             };
+-            #[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++            #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+             {
+                 static LRZ_DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                 let lrz_disabled = *LRZ_DISABLED.get_or_init(|| {
+@@ -6487,7 +6521,7 @@
+             }
+             (as_gen, prepared, lrz_va, lrz_bytes, lrz_reset, lrz_invals)
+         };
+-        #[cfg(any(not(target_os = "macos"), test, feature = "host-mock"))]
++        #[cfg(any(not(any(target_os = "macos", target_os = "ios")), test, feature = "host-mock"))]
+         let _ = (lrz_scratch_va, lrz_scratch_bytes, lrz_reset_tracker, lrz_invals);
+ 
+         // Phase 2 (UNLOCKED): Serialize wire batch AND emit A740/A750 PM4 IB segments via C++
+@@ -6503,7 +6537,7 @@
+             }
+         };
+ 
+-        #[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+         let mut seg_res = {
+             static GMEM_IB2_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+             let enable_ib2 = *GMEM_IB2_ENABLED.get_or_init(|| {
+@@ -6613,7 +6647,7 @@
+ 
+         // Phase 3 (locked): Cache maintenance, lease verification, kernel submit, and fence commit.
+         let Ok(mut g) = d.inner.lock() else {
+-            #[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++            #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+             unsafe {
+                 nm_pm4_a740_result_free(&mut seg_res);
+             }
+@@ -6727,7 +6761,7 @@
+         }
+         for root_tok in clean_roots {
+             if let Err(e) = g.backend.make_gpu_visible(root_tok) {
+-                #[cfg(all(target_os = "macos", not(test)))]
++                #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+                 unsafe {
+                     nm_pm4_a740_result_free(&mut seg_res);
+                 }
+@@ -6752,7 +6786,7 @@
+         let prepared_submit = match g.lifecycle.prepare_submit(&g.registry, &frozen) {
+             Ok(p) => p,
+             Err(e) => {
+-                #[cfg(all(target_os = "macos", not(test)))]
++                #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+                 unsafe {
+                     nm_pm4_a740_result_free(&mut seg_res);
+                 }
+@@ -6825,7 +6859,7 @@
+             }
+         }
+ 
+-        #[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+         let fence = {
+             let submit_res = if seg_res.segment_count == 0 {
+                 // Empty batch: emit a minimal CP_NOP IB so fence ordering still advances cleanly.
+@@ -6925,7 +6959,7 @@
+                                 if let Ok(mut f) = std::fs::File::create(path) {
+                                     let _ = f.write_all(data);
+                                     let _ = f.sync_all();
+-                                    #[cfg(target_os = "macos")]
++                                    #[cfg(any(target_os = "macos", target_os = "ios"))]
+                                     {
+                                         use std::os::unix::io::AsRawFd;
+                                         unsafe {
+@@ -6960,7 +6994,7 @@
+                                 }
+                             }
+                             sync_write(&txt_path, info.as_bytes());
+-                            #[cfg(target_os = "macos")]
++                            #[cfg(any(target_os = "macos", target_os = "ios"))]
+                             if let Ok(df) = std::fs::File::open(dir) {
+                                 use std::os::unix::io::AsRawFd;
+                                 unsafe {
+@@ -7035,7 +7069,7 @@
+             }
+         };
+ 
+-        #[cfg(any(not(target_os = "macos"), test, feature = "host-mock"))]
++        #[cfg(any(not(any(target_os = "macos", target_os = "ios")), test, feature = "host-mock"))]
+         let fence = {
+             #[cfg(any(test, feature = "host-mock"))]
+             {
+@@ -7156,7 +7190,7 @@
+         // 2) Lock-free RO status-page peek to skip kernel `WAIT_FENCE` when HW already retired it,
+         //    or immediately sleep in `wait_fence_tunnel_raw` without blocking `submit`/`alloc` threads.
+         // 3) Single post-wait `d.inner.lock()` that batch-retires all completed fences up to latest HW retired.
+-        #[cfg(all(target_os = "macos", not(test), not(feature = "host-mock")))]
++        #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
+         {
+             if d.retired_fence.load(Ordering::Acquire) >= fence_value {
+                 return NM_V2_OK;
+@@ -7314,7 +7348,7 @@
+             }
+         }
+ 
+-        #[cfg(any(not(target_os = "macos"), test, feature = "host-mock"))]
++        #[cfg(any(not(any(target_os = "macos", target_os = "ios")), test, feature = "host-mock"))]
+         {
+             let Ok(mut g) = d.inner.lock() else {
+                 return NM_V2_ERR_FAULT;

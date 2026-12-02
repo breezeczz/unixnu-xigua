@@ -1,7 +1,7 @@
 {
-  "selected_at": "2026-11-24T02:47:45Z",
+  "selected_at": "2026-12-02T14:49:17Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "Stage 5 Dual-Ring No-Flicker mainline (strict-prelinked kernel 0e21f8bd, pure-kernel IOAudio2 Audio/Actuator, upstream Adreno740/Metal2Vulkan/Turnip, Smoothness R5 + Dual-Ring No-Flicker, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Apple iOS image changes)",
+  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal mainline (strict-prelinked kernel 0e21f8bd, UniXNU/NativeMetal 2077 @ d339595 + iOS 27 arm64e adaptations, pure-kernel IOAudio2 Audio/Actuator, Smoothness R5 + Dual-Ring No-Flicker, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,8 +10,8 @@
   },
   "artifacts": {
     "boot_image": {
-      "sha256": "83f3ef5528b0ca982696f46f62a445df81e37a131e3e04a3b9766e79b4c7d6e9",
-      "bytes": 86298624
+      "sha256": "9f78b2ff6412225c965e3f2277f1bf5f9f92a6810a06f448babf2e37b4780c10",
+      "bytes": 76861440
     },
     "prelinked_kernel": {
       "sha256": "0e21f8bddcb44b8a8f203a2acbeb5d78c60a249b9add4bd7e8eaeb5db16866dc",
@@ -29,20 +29,22 @@
   "gpu_sources": {
     "UniXNU": "8542980d02b4",
     "Adreno740": "1c9029bc3216a39d9e514ba41dee12e95e8f3598",
-    "AdrenoMetal": "c9ebd2fb17253996f0a8d835c9ab7c2f740778e1",
-    "metal2vulkan": "46e7cc96a284150bdf19b4a6a7890b0a8bc0ef71",
-    "mesa": "85fda3b36405bcaea8bffc64aa4f2651dc90770d",
-    "mesa_patch_count": 24,
-    "turnip_mode": "upstream-default-auto-gmem-sysmem-concurrent-binning"
+    "NativeMetal_repo": "https://github.com/UniXNU/NativeMetal",
+    "NativeMetal_branch": "2077",
+    "NativeMetal_commit": "d3395957b11dab8548d8068484736cc2d59748e2",
+    "architecture": "route3-native-metal",
+    "zero_vulkan": true,
+    "zero_m2v": true
   },
   "gpu_frontend": {
-    "addon_sha256": "370646926abe8686cd5bbf50ec2971c0b06b940553623cab88532c9b2b139bd8",
-    "trust_sha256": "7f1609f3565c8232143349b3cc237a6d125fecdec123ee9aad1b4b3468d4c146",
+    "architecture": "route3-native-metal",
+    "zero_vulkan": true,
+    "addon_sha256": "41879f97d4f1a7282d6e3d34a9b60744d7fed9b051d9d9f79d828ce7528a4e0a",
+    "trust_sha256": "a65c448b6367eecbecfccf94b59e3a089f1de7e96c4a9d32072d2cf5dfff0ba6",
     "owner_cdhashes": [
-      "d3e1feddb95c6486688227b7473bd2ea0bea5f51",
-      "fc215197f4326907c9863bd2314813d96b5f247d"
+      "81b313bafdaecc10952266835889eb869f3e5769"
     ],
-    "file_count": 6
+    "file_count": 5
   },
   "wifi_settings": {
     "station": "en0",

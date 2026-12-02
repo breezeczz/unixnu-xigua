@@ -4,13 +4,16 @@
 
 ## 当前主线
 
-2026-11-24 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Dual-Ring No-Flicker**，使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。相比 2026-11-22 基线，当前主线完成了以下关键演进：
+2026-12-02 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal**，使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。相比 2026-11-24 的 Route 2（Metal2Vulkan + Turnip）主线，当前主线完成了以下关键演进：
 
+- **GPU 前端全面切换至零 Vulkan NativeMetal（Route 3）**：
+  - 基于上游 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.19 MB，5 文件只读 addon，单 CDHash `81b313ba`，**彻底移除 `libvulkan` / Turnip / `metal2vulkan` 与 `m2v` 中间层**），直接经由 `air-to-nir` + `pm4-a740` + `metal-plan` 向 Adreno 740 KMD 提交原生 PM4 命令流；
+  - 新增 `xigua_rust_arm64e.cpp` LLVM IR PAC 认证重写，通过 0 非认证 `blr`、0 `xpaci` 与 521 个 24A446 运行时导入严格审计；
+  - 补齐 iOS 27 专属适配：iOS GPU Family（`Apple1..3`，对 `RenderBox.framework` 隔离 `Apple3`）与 `iOS_GPUFamily1..5` 上报、`externFunctionNames`（metallib TYPE 5）、`air.sincos.*`/`air.sinpi.*`/`air.cospi.*`/`air.tanpi.*`/`air.modf.*` 内建函数（修复 `MercuryPosterExtension` 3D 壁纸编译），以及 `nm_v2_batch_blit_copy_buffer_before_active_pass`（通过 RenderPass 前置 `CP_MEMCPY` 修复 `iconservicesagent` 与小组件在 RenderPass 内 4B/8B 偏移 UBO 的对齐打包问题）；
+  - 实机验证 31 个 Metal 进程全程 **0 驱动错误、0 GPU fault/hang、0 panic**，锁屏 3D 动态壁纸、主屏全部系统 App 图标、天气/日历/地图/备忘录/股市小组件与 Spotlight 实时高斯模糊均完整渲染；GPU 活跃显存降至 **`liveMiB=30 MiB`**（对比 Route 2 主线的 `1002–1199 MiB` 降低约 **35–40×**），`boot.img` 体积由 86.3 MB 缩减至 76.9 MB。
 - **纯内核音频与触感栈（零用户态音频/触感插件）**：`XiguaIOA2Device` 直接在内核态向原装 `IOAudio2Family` / `audiomxd` 发布 `Speaker`、`Receiver`、`HPMic` 与 `Actuator` 四个端点，彻底移除了旧版用户态 `ShengAudio.pdev` 与 `XiguaHaptics.pdev`；SPMI 总线映射缓存直驱 PM8550B HAP525 线性马达，消除多秒触感延迟与播放卡顿/爆音。
-- **上游 GPU 与 Metal2Vulkan 同步**：同步上游 `Adreno740`（`1c9029bc`）、`AdrenoMetal`（`c9ebd2fb`）、`metal2vulkan`（`46e7cc96`）与 `Mesa/Turnip`（`85fda3b3` + 24 个上游补丁），默认启用自动 GMEM/sysmem 与 concurrent binning，保留持久化着色器缓存。
-- **120 Hz 流畅度与双环无闪烁修复（Smoothness R1–R5 + Dual-Ring No-Flicker）**：
-  - 显示/GPU 双环无锁围栏同步（`both_rings=1`，跨全部进程跟踪 Ring 0 与 Ring 1）与 64 页物理段缓存维护前导 `dsb sy` 屏障，彻底消除桌面、今日视图、地图与聚焦搜索模糊层的画面闪烁；
-  - 实机 12 连滑与视觉验收记录 1,426 次翻页、`map_errors=0`、`latch_errors=0`，稳态 120 Hz 达标率 91.0%，平均围栏等待 1.41 ms（`>=8 ms` 阻塞为 0）；
+- **120 Hz 流畅度与双环无闪烁内核基线（Smoothness R1–R5 + Dual-Ring No-Flicker，内核 `0e21f8bd`）**：
+  - 显示/GPU 双环无锁围栏同步（`both_rings=1`，跨全部进程跟踪 Ring 0 与 Ring 1）与 64 页物理段缓存维护前导 `dsb sy` 屏障，消除桌面、今日视图、地图与聚焦搜索模糊层的画面闪烁；
   - GPU 侧启用 SMMU `walk=1`、无锁 `BoImport`/`BoFree`、去重 `acquireImported` 与 8 档硬件表 GPU DCVS（550–680 MHz，触摸保持 3000 ms）；
   - CPU/L3 侧将 Cortex-X3 超大核（3.19 GHz）提升至逻辑 `cpu3`（Edge 调度器优先选取的首个性能核），配合 EPSS 满频与 1804 MHz L3；
   - 存储侧启用 `isssd=1`、IO 一致性 8 槽并行 UFS 读取、8×256 KiB 无锁回弹缓冲池与 WriteBooster（APFS `tx_flush` `owait` P95 降至 ~4.69–5.17 ms）。
@@ -26,7 +29,7 @@
 | --- | --- | --- |
 | 启动、CPU 与内存 | 主线实机可进入 iOS 并正常返回 Android（3/3 稳定 root 采样，0 panic）。8 核 8 GiB 内存，Cortex-X3 Prime（3.19 GHz）位于逻辑 `cpu3`，EPSS 满频与 1804 MHz L3 已实机验证。 | 整机 24 GiB 内存映射、长时间稳定性与系统休眠。 |
 | UFS 与 APFS | 主线实机验证 128 GiB UFS ROM 启动、APFS Data 读写与检查点持久有效；IO 一致性 8 槽并行读（`mask=0x15554`）、`isssd=1`、8×256 KiB 缓冲池与 WriteBooster 已实机运行。 | 意外断电恢复与长期持久性。 |
-| 屏幕与 Adreno 740 | 主线实机验证 120 Hz DPU 翻页、上游 Adreno740 / Metal2Vulkan / Turnip 渲染、主屏与设置全部图标正常显示及双环无闪烁（1,426 次翻页，稳态 120 Hz 91.0%，0 故障/挂起）。 | 重载 3D 场景持续高帧率、亮度调节与完整图形兼容性。 |
+| 屏幕与 Adreno 740 | 主线实机验证 120 Hz DPU 翻页、Route 3 零 Vulkan NativeMetal（`UniXNU/NativeMetal 2077`）渲染、锁屏 3D 壁纸、主屏全部图标、天气/日历/地图/备忘录/股市小组件与 Spotlight 实时高斯模糊正常显示（866 次翻页，`liveMiB=30 MiB`，31 个 Metal 进程 0 驱动报错，0 故障/挂起）。 | 重载 3D 场景持续高帧率、亮度调节与完整图形兼容性。 |
 | 触摸与按键 | Synaptics S3910 物理触摸、底边返回主屏、PDC 中断，以及实体电源键、音量加（PMK8550 SID0 PON RESIN）与音量减（PM8550 SID1 GPIO6）均已通过同版本主线实机验证。 | 触摸延迟微调、边缘覆盖与长按组合键场景。 |
 | WCN7850 Wi-Fi | 主线实机确认 `en0` 正常发布；同版本实机已验证 2.4 GHz / 5 GHz WPA2 连接、频段切换、重启后自动加入与 Safari 联网（含 5G SA 共存）。 | 热点、其他安全模式及休眠后重连。 |
 | 蜂窝与双 SIM | 主线实机确认双卡 5G SA 驻网（`sub=0/1 NR=2/0`）并修复离线 USB 启动阻塞；同版本实机已验证双卡 AP-IMS 5G SA VoNR 通话、IMS 短信收发、IPv4/IPv6 数据与默认数据卡热切换。 | 更多运营商、其他网络制式与长期驻网。 |
@@ -50,7 +53,7 @@
   - `kernel/modem/`：MPSS/GLINK/IMSDCM 内核侧 owner 与双卡 AP-IMS `wds-bridge`；
   - `kernel/ufs/`：IO 一致性 8 槽并行 UFS 读取、WriteBooster、无锁缓冲池与块设备；
   - `kernel/usb/`：Stage 5 离线基带启动修复与 USB CDC 调试通道。
-- [patches/gpu-frontend/](patches/gpu-frontend/)：**当前仅存的用户态适配补丁**——面向 UniXNU 自研 `NativeAdrenoMetal.bundle` GPU Metal 前端插件的增量补丁（基于上游 `AdrenoMetal c9ebd2fb` 与 `metal2vulkan 46e7cc96`），以独立只读 GPU addon 挂载加载，不改动任何 Apple 原装用户态文件。
+- [patches/gpu-frontend/](patches/gpu-frontend/)：**当前仅存的用户态适配补丁**——面向 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）的 xigua iOS 27 增量补丁（`native-metal-xigua-ios27.patch`）及 arm64e LLVM IR PAC 认证工具（`xigua_rust_arm64e.cpp`），构建单一零 Vulkan `NativeAdrenoMetal.bundle` 以独立只读 GPU addon 挂载加载，不改动任何 Apple 原装用户态文件。
 - [mainline.json](mainline.json)：上游修订、硬件配置参数与选定主线构建产物的 SHA-256。
 - 许可证见 [LICENSE](LICENSE) 及 [LICENSES/](LICENSES/)（包含 `ShengUfs`、`NativeAdreno` MIT 与 `NativeMetal` MIT 许可声明）。各源码文件保留其 SPDX 标记。
 
