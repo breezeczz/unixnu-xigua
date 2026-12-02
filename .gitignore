@@ -26,6 +26,8 @@
 !/kernel/modem/owner/
 !/kernel/modem/wds-bridge/
 !/kernel/modem/wds-bridge/baseband/
+!/kernel/power/
+!/kernel/security/
 !/kernel/ufs/
 !/kernel/usb/
 !/kernel/**/*.h

@@ -308,7 +308,7 @@
  
  static NSString *const kNMV2ErrorDomain = @"org.blu-sharky.NativeAdrenoMetalV2";
  static char kNMV2DeviceStateKey = 0;
-@@ -1204,25 +1275,198 @@
+@@ -1204,25 +1275,201 @@
  }
  
  // Check sibling `NativeAdrenoMetal.publish` marker beside the bundle (Link Contract §1.2).
@@ -391,6 +391,9 @@
 +        else if (strncmp(prog, "Weather", 7) == 0) ptag = 5u;
 +        else if (strncmp(prog, "Spring", 6) == 0) ptag = 6u;
 +        else if (strncmp(prog, "Widget", 6) == 0) ptag = 7u;
++        else if (strstr(prog, "Safari") != nullptr) ptag = 8u;
++        else if (strstr(prog, "WebKit") != nullptr) ptag = 9u;
++        else if (strstr(prog, "Freeform") != nullptr) ptag = 10u;
 +    }
 +    auto emit12 = [port, ptag](uint32_t tagSeq, const char *s) {
 +        static os_unfair_lock sStreamLock = OS_UNFAIR_LOCK_INIT;
@@ -516,7 +519,21 @@
  // Strict Phase 5 `import ro` allowlist: ONLY map imported IOSurface textures GPU read-only
  // when caller explicitly declares read/view-only usage (never Unknown=0, RenderTarget,
  // ShaderWrite, ShaderAtomic, or unfamiliar SPI bits).
-@@ -7055,6 +7299,7 @@
+@@ -6488,6 +6735,13 @@
+                 fprintf(stderr,
+                         "[NativeAdrenoMetalV2] protocol resolver declined object/pointer -[%s %s] (enc=%s)\n",
+                         class_getName(cls), sname, enc);
++#if !TARGET_OS_OSX
++                {
++                    char sbuf[112];
++                    snprintf(sbuf, sizeof(sbuf), "SPIDEC %s %s", class_getName(cls), sname);
++                    nm_v2_ios27_stream_err_if_enabled(sbuf);
++                }
++#endif
+                 return NO;
+             }
+             stub = (IMP)nm_v2_iogpu_zero_stub;
+@@ -7055,6 +7309,7 @@
      NSData *_metallibData;
      id _appleLibrary;
      NSMutableDictionary<NSString *, NMV2Function *> *_functions;
@@ -524,7 +541,7 @@
      BOOL _shaderValidationEnabled;
      NSString *_overrideTriple;
      // From the MTLCompileOptions a source library was compiled with.
-@@ -7874,8 +8119,12 @@
+@@ -7874,8 +8129,12 @@
                                                                error:(NSError **)error;
  @end
  
@@ -538,7 +555,7 @@
  - (instancetype)initWithAcceleratorPort:(io_service_t)port;
  @end
  
-@@ -10846,7 +11095,10 @@
+@@ -10846,7 +11105,10 @@
          if (outBoundOffset) *outBoundOffset = offset;
          return nm_a740_pack_ubo_descriptor(va, sz, outSlotDwords);
      }
@@ -550,7 +567,7 @@
          return NM_EMIT_ERR_INVALID_ALIGNMENT;
      }
      // Bound single UBO staging size to A740 max UBO (64 KiB * 16 = 1 MiB, or cap at 256 KiB).
-@@ -10857,7 +11109,7 @@
+@@ -10857,7 +11119,7 @@
          nm_v2_cb_has_write_to_buffer_in_current_batch(st, cmdBuf, buf, offset, (uint64_t)copyBytes);
      const BOOL writtenInSameCB =
          writtenInCurrentBatch || nm_v2_cb_has_write_to_buffer(st, cmdBuf, buf, offset, (uint64_t)copyBytes);
@@ -559,7 +576,7 @@
      // #510 F9: Any IOSurface or `bytesNoCopy` host-import buffer (`_physRange.byteExtent > 0`) can
      // alias another live import token with `GpuDirty` state; route unaligned UBOs through submit-time
      // alias-aware staging (Path 1 GPU blit or Path 2 `NMV2DeferredUboCopy`) instead of encode-time read!
-@@ -11032,8 +11284,46 @@
+@@ -11032,8 +11294,46 @@
              if (outBoundOffset) *outBoundOffset = 0ULL;
              return nm_a740_pack_ubo_descriptor(deferredStage->_res.gpu_va, (uint64_t)copyBytes, outSlotDwords);
          }
@@ -608,7 +625,7 @@
          return NM_EMIT_ERR_INVALID_ALIGNMENT;
      }
      // #510 P5-11: All aliasable (`_physRange.byteExtent > 0`) buffers already took the deferred
-@@ -12776,7 +13066,7 @@
+@@ -12776,7 +13076,7 @@
  - (MTLLibraryType)type { return _libraryType; }
  - (NSString *)installName { return _installName; }
  - (NSArray<NSString *> *)functionNames { return _functions.allKeys ?: @[]; }
@@ -617,7 +634,7 @@
  - (NSData *)bitcodeData { return _metallibData; }
  - (BOOL)shaderValidationEnabled { return _shaderValidationEnabled; }
  - (void)setShaderValidationEnabled:(BOOL)enabled { _shaderValidationEnabled = enabled; }
-@@ -13790,6 +14080,8 @@
+@@ -13790,6 +14090,8 @@
      self = [super init];
      if (!self) return nil;
      _maxCommandBufferCount = 64;
@@ -626,7 +643,7 @@
      _executionEnabled = YES;
      _queueCond = [[NSCondition alloc] init];
      _enqueuedOrder = [[NSMutableArray alloc] init];
-@@ -17408,7 +17700,7 @@
+@@ -17408,7 +17710,7 @@
  - (void)useResidencySets:(const id<MTLResidencySet> __nonnull [__nonnull])residencySets count:(NSUInteger)count {
      if (_cmdBuf) [_cmdBuf useResidencySets:residencySets count:count];
  }
@@ -635,7 +652,7 @@
      // Pass D1/D2 P1 + #510 P1 #5 / P2 #17: Emit barrier even when _hasGpuCommands == NO to sync prior CBs,
      // and seal any pending shadow write for `resource` (checking BOTH plane 0 and plane 1!) so CPU access sees published data.
      if (_cmdBuf && _cmdBuf->_batch) {
-@@ -17456,19 +17748,23 @@
+@@ -17456,19 +17758,23 @@
          }
      }
  }
@@ -662,7 +679,7 @@
  }
  - (void)optimizeContentsForTexture:(id<MTLTexture>)texture readAccessPattern:(NSInteger)pattern readAccessor:(NSInteger)accessor {
      (void)texture; (void)pattern; (void)accessor;
-@@ -20797,11 +21093,12 @@
+@@ -20797,11 +21103,12 @@
  - (void)setStencilStoreActionOptions:(MTLStoreActionOptions)storeActionOptions { (void)storeActionOptions; }
  - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {
      if (!_ended && _cmdBuf && _cmdBuf->_batch) {
@@ -677,7 +694,7 @@
              (after == MTLRenderStageFragment) &&
              (before == MTLRenderStageFragment);
          const int32_t rc = nm_v2_batch_barrier(_cmdBuf->_batch, fbFetchOnly ? 2u : 1u, 1u);
-@@ -20819,11 +21116,15 @@
+@@ -20819,11 +21126,15 @@
      (void)resources; (void)count;
      [self memoryBarrierWithScope:MTLBarrierScopeBuffers afterStages:after beforeStages:before];
  }
@@ -695,7 +712,7 @@
  - (void)useResourceGroup:(id)group usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages {
      if (![group isKindOfClass:[NMV2ResourceGroup class]]) return;
      NMV2ResourceGroup *rg = (NMV2ResourceGroup *)group;
-@@ -21794,8 +22095,11 @@
+@@ -21794,8 +22105,11 @@
                              : nm_a740_pack_buffer_descriptor(va, sz, slotPtr(NM_A740_SLOT_BUFFER_BASE + slot)));
                      if (pst != NM_EMIT_OK) {
                          [self _recordError:NM_V2_ERR_INVALID_ARG
@@ -709,7 +726,7 @@
                          return NO;
                      }
                      if (hasChosenRes) {
-@@ -23227,7 +23531,7 @@
+@@ -23227,7 +23541,7 @@
      [self memoryBarrierWithScope:MTLBarrierScopeBuffers afterStages:after beforeStages:before];
  }
  - (void)textureBarrier {
@@ -718,7 +735,7 @@
  }
  - (void)endEncoding {
      _ended = YES;
-@@ -23421,7 +23725,17 @@
+@@ -23421,7 +23735,17 @@
      return (st && st->_devInfo.chip_id == NM_ADRENO750_CHIP_ID) ? @"Adreno750" : @"Adreno740";
  }
  - (BOOL)supportsFeatureSet:(NSUInteger)featureSet {
@@ -736,7 +753,7 @@
  }
  - (BOOL)deviceSupportsFeatureSet:(NSUInteger)featureSet {
      return [self supportsFeatureSet:featureSet];
-@@ -23758,6 +24072,25 @@
+@@ -23758,9 +24082,30 @@
  - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
  - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
      switch (gpuFamily) {
@@ -762,7 +779,36 @@
          case MTLGPUFamilyCommon1:
          case MTLGPUFamilyCommon2:
          case MTLGPUFamilyCommon3:
-@@ -25685,6 +26018,7 @@
++            return YES;
++#if TARGET_OS_OSX
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+         case MTLGPUFamilyMac1:
+@@ -23768,6 +24113,7 @@
+         case MTLGPUFamilyMac2:
+         case MTLGPUFamilyMetal3:
+             return YES;
++#endif
+         default:
+             // Honest capability reporting: do NOT claim unsupported Apple imageblock tile families.
+             return NO;
+@@ -24246,6 +24592,15 @@
+                     (unsigned long)(desc ? desc.usage : 0),
+                     detail[0] ? " detail=" : "",
+                     detail);
++#if !TARGET_OS_OSX
++    {
++        char sbuf[112];
++        snprintf(sbuf, sizeof(sbuf), "niltex %s fmt=%lu %lux%lu rc=%d",
++                 reason ?: "", (unsigned long)(desc ? desc.pixelFormat : 0),
++                 (unsigned long)(desc ? desc.width : 0), (unsigned long)(desc ? desc.height : 0), rc);
++        nm_v2_ios27_stream_err_if_enabled(sbuf);
++    }
++#endif
+ }
+ 
+ - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)desc {
+@@ -25685,6 +26040,7 @@
      lib->_device = (id<MTLDevice>)self;
      lib->_metallibData = compactData;
      lib->_functions = [[NSMutableDictionary alloc] initWithCapacity:count];
@@ -770,7 +816,7 @@
      for (uint32_t i = 0; i < count; ++i) {
          NSString *fnName = [NSString stringWithUTF8String:funcs[i].name];
          if (!fnName || fnName.length == 0) continue;
-@@ -25698,6 +26032,9 @@
+@@ -25698,6 +26054,9 @@
              case NM_AIR_STAGE_COMPUTE:  fn->_functionType = MTLFunctionTypeKernel; break;
              default:                    fn->_functionType = MTLFunctionTypeVisible; break;
          }
@@ -780,7 +826,7 @@
          memcpy(fn->_bitCodeHash, funcs[i].sha256, 32);
          lib->_functions[fnName] = fn;
      }
-@@ -27950,6 +28287,9 @@
+@@ -27950,6 +28309,9 @@
      }
      return pso;
  }
@@ -790,7 +836,34 @@
  
  - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                             options:(MTLPipelineOption)options
-@@ -28491,6 +28831,7 @@
+@@ -28171,6 +28533,10 @@
+ // AvatarKit / VFX), and `_MTLDeviceFeatureQueries` answers that the generic Mac2 feature profile
+ // gets wrong for this driver.
+ - (BOOL)depth24Stencil8PixelFormatSupported { return NO; }
++// Withhold XR10 wide-gamut formats (BGRA10_XR/BGR10_XR 552..555) so iOS PencilKit/Freeform/QuartzCore
++// pick supported 8-bit BGRA/RGBA16F render targets instead of nil XR10 surfaces.
++- (BOOL)supportsExtendedXR10Formats { return NO; }
++- (BOOL)supportsExtendedYUVFormats { return NO; }
+ // sampleTimestamps:gpuTimestamp: reports nanoseconds.
+ - (uint64_t)queryTimestampFrequency { return 1000000000ULL; }
+ - (NSUInteger)maxArgumentBufferSamplerCount { return 2048; }
+@@ -28254,6 +28620,15 @@
+     (void)descriptor;
+     return nil;
+ }
++// Apple SPI texture-layout / raw-memory texture hooks called by iOS ImageIO (ASTCTwiddler in
++// MobileSafari TabSnapshotCache) without checking respondsToSelector:. Returning nil cleanly
++// triggers ImageIO's non-twiddled fallback instead of crashing with doesNotRecognizeSelector:.
++- (id)newTextureLayoutWithDescriptor:(MTLTextureDescriptor *)descriptor
++                isHeapOrBufferBacked:(BOOL)isHeapOrBufferBacked {
++    (void)descriptor;
++    (void)isHeapOrBufferBacked;
++    return nil;
++}
+ // -newSharedTextureWithDescriptor: / -newSharedTextureWithHandle: are left to _MTLDevice, which builds them on
+ // -copyIOSurfaceSharedTextureProperties: and -newTextureWithDescriptor:iosurface:plane: above.
+ // `_MTLDevice` answers these with nil; say so once per process.
+@@ -28491,6 +28866,7 @@
  @implementation NativeAdrenoMetalDevice
  
  - (instancetype)initWithAcceleratorPort:(io_service_t)port {
@@ -798,7 +871,7 @@
      // Keep this IOGPUMetalDevice discovery shell alive forever because -[IOGPUMetalDevice dealloc]
      // crashes tearing down uninitialized _deviceRef state when IOGPUMetalDevice's own private
      // initializer was not run. The registered Metal device returned to callers is our separate
-@@ -28502,15 +28843,50 @@
+@@ -28502,15 +28878,50 @@
      NMV2_LOCK_RAW(sKeptShellsLock) {
          [keptShells addObject:self];
      }
@@ -830,16 +903,16 @@
 +#if !TARGET_OS_OSX
 +        if (isBackboard) nm_v2_ios27_mark(port, 0x68f2u);
 +#endif
-         return nil;
-     }
--    return (NativeAdrenoMetalDevice *)nm_v2_make_metal_device(state);
++        return nil;
++    }
 +    id deviceObj = nm_v2_make_metal_device(state);
 +    if (!deviceObj) {
 +#if !TARGET_OS_OSX
 +        if (isBackboard) nm_v2_ios27_mark(port, 0x68f2u);
 +#endif
-+        return nil;
-+    }
+         return nil;
+     }
+-    return (NativeAdrenoMetalDevice *)nm_v2_make_metal_device(state);
 +#if !TARGET_OS_OSX
 +    if (isBackboard) {
 +        nm_v2_ios27_mark(port, 0x6802u);

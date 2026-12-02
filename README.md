@@ -7,15 +7,18 @@
 2026-12-03 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal**，使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。相比 2026-11-24 的 Route 2（Metal2Vulkan + Turnip）主线，当前主线完成了以下关键演进：
 
 - **GPU 前端全面切换至零 Vulkan NativeMetal（Route 3）**：
-  - 基于上游 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.19 MB，5 文件只读 addon，单 CDHash `a2f36811`，**彻底移除 `libvulkan` / Turnip / `metal2vulkan` 与 `m2v` 中间层**），直接经由 `air-to-nir` + `pm4-a740` + `metal-plan` 向 Adreno 740 KMD 提交原生 PM4 命令流；
+  - 基于上游 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.2 MB，5 文件只读 addon，单 CDHash `37154897`，**彻底移除 `libvulkan` / Turnip / `metal2vulkan` 与 `m2v` 中间层**），直接经由 `air-to-nir` + `pm4-a740` + `metal-plan` 向 Adreno 740 KMD 提交原生 PM4 命令流；
   - 新增 `xigua_rust_arm64e.cpp` LLVM IR PAC 认证重写，通过 0 非认证 `blr`、0 `xpaci` 与 521 个 24A446 运行时导入严格审计；
-  - 补齐 iOS 27 专属适配与根源修复：iOS GPU Family（`Apple1..3`，对 `RenderBox.framework` 隔离 `Apple3`）与 `iOS_GPUFamily1..5` 上报、`externFunctionNames`（metallib TYPE 5）、`air.sincos.*`/`air.sinpi.*`/`air.cospi.*`/`air.tanpi.*`/`air.modf.*` 内建函数、RenderPass 前置 `CP_MEMCPY` 解决 4B/8B 偏移 UBO 打包问题；
+  - 补齐 iOS 27 专属适配与根源修复：iOS GPU Family（`Apple1..3`，对 `RenderBox.framework` 隔离 `Apple3`，并在 iOS 上屏蔽 `Mac1`/`Mac2`/`Metal3`）、`iOS_GPUFamily1..5` 上报、`externFunctionNames`（metallib TYPE 5）、`air.sincos.*`/`air.sinpi.*`/`air.cospi.*`/`air.tanpi.*`/`air.modf.*` 内建函数、RenderPass 前置 `CP_MEMCPY` 解决 4B/8B 偏移 UBO 打包问题；
+  - **修复 Safari 闪退（ImageIO `ASTCTwiddler` 未实现方法）**：实现 `-[MTLDevice newTextureLayoutWithDescriptor:isHeapOrBufferBacked:]`（返回 `nil` 走安全非 twiddled 回退）、`supportsExtendedXR10Formats`/`supportsExtendedYUVFormats` 并在 iOS 上隔离 `Mac1`/`Mac2`/`Metal3`，彻底消除 Safari 标签页缩略图/网页图片解码 `doesNotRecognizeSelector:` `SIGABRT` 闪退；
   - **修复 FP16 导数壁纸噪点**：Adreno A740 `cat5 dsx/dsy` 硬件不支持 16-bit FP16 导数，在 `air_to_nir.cpp` 将 `air.dfdx.f16`/`air.dfdy.f16`/`air.fwidth.f16` 提升至 `f32` 计算（`cov.f16f32` → `dsx/dsy (f32)` → `cov.f32f16`）并升级 `NM_AIR_CACHE_FORMAT_VERSION` 至 `v5`，彻底消除 `MercuryPosterExtension`（`celosia::fragmentShader`）壁纸高频噪点；
-  - **消除应用冷启动/打开“设置”卡顿**：为 `backboardd` 开启实时执行线程、严格分离 GPU 双环优先级（合成器独占 Ring 0，普通应用默认 Normal/Low 落入 Ring 1），并开放 `/var/mobile/Library/Caches/com.apple.backboardd/air-v3`（`0755`）跨进程共享 AIR→IR3 磁盘缓存；实机滑动“设置”期间 70/85 帧命中 120 Hz（`<=8.5 ms`），`fence_ge_8ms` 增量为 `0`；
-  - 实机验证 0 驱动错误、0 GPU fault/hang、0 panic、`map_errors=0`、`latch_errors=0`，锁屏 3D 动态壁纸平滑无噪点、主屏图标/小组件/Liquid Glass 与“设置”打开滑动均流畅清晰；`boot.img` 体积由 86.3 MB 缩减至 76.9 MB。
+  - **消除应用冷启动/打开“设置”卡顿**：为 `backboardd` 开启实时执行线程、严格分离 GPU 双环优先级（合成器独占 Ring 0，普通应用默认 Normal/Low 落入 Ring 1），并开放 `/var/mobile/Library/Caches/com.apple.backboardd/air-v3`（`0755`）跨进程共享 AIR→IR3 磁盘缓存；实机滑动“设置”与 Safari 期间 76.8%–86% 帧命中 120 Hz（`<=8.5 ms`），`fence_ge_8ms` 增量为 `0`；
+  - 实机连续 3 轮多应用验证（Safari 联网网页与滑动、无边记、地图 3D 地球、App Store、照片、天气、备忘录、设置、日历、控制中心 Liquid Glass 高斯模糊）0 应用崩溃、0 驱动错误、0 GPU fault/hang、0 panic、`map_errors=0`、`latch_errors=0`；`boot.img` 体积 76.9 MB。
 - **纯内核音频与触感栈（零用户态音频/触感插件）**：`XiguaIOA2Device` 直接在内核态向原装 `IOAudio2Family` / `audiomxd` 发布 `Speaker`、`Receiver`、`HPMic` 与 `Actuator` 四个端点，彻底移除了旧版用户态 `ShengAudio.pdev` 与 `XiguaHaptics.pdev`；SPMI 总线映射缓存直驱 PM8550B HAP525 线性马达，消除多秒触感延迟与播放卡顿/爆音。
-- **120 Hz 流畅度、双环无闪烁与 ColorOS 17 LUN4 蜂窝兼容内核基线（内核 `517c7935`）**：
-  - 同步 ColorOS 17 更新后的 `/dev/block/sde`（LUN 4）GPT 指纹校验并通过 Stage 2/Stage 5 实机基带准入，恢复双卡 5G NR SA 驻网（`NR_RSRP=-72 dBm`、满格信号、IPA `pipes=4 ctrl=12/12`、AP-IMS `status=1`）；
+- **120 Hz 流畅度、充电显示、本地安全软件 AES 与 ColorOS 17 LUN4 蜂窝兼容内核基线（内核 `d8ec4a64`）**：
+  - **修复无边记白屏卡死（`fairplayd` / `IOAESAccelerator`）**：在 `kernel/security/NativeAES.cpp` 为标准 `IOAESAccelerator` 密钥选择器（如 `0x899`）增加基于设备本地软件 AKS 标识派生的软件密钥（不涉及任何 Apple 专有密钥）及 AES-ECB / AES-CTR / 可空 IV 支持（同时保留早期开机 KAT 校验语义不变），彻底消除 `fairplayd.H2` `FairPlayCryptoUtilities.cpp:233` `-22` 断言循环崩溃，解决“无边记”主线程同步 IPC 等待 `fairplayd` 导致的 10 秒白屏 watchdog 终止；
+  - **修复不显示充电图标**：在 `kernel/power/AdspProbe.cpp` 恢复 ADSP 就绪前的 `xigua27_charger_prepare()` 注册以打通 `PMIC_RTR_ADSP_APPS` GLINK 通道，并在 `kernel/power/XiguaBattery27.cpp` 以外部电源在线与充电状态驱动 `IsCharging`（兼顾 500 mA USB 连接净放电场景），锁屏、主屏、控制中心及应用状态栏均可实时稳定显示充电闪电标志；
+  - 同步 ColorOS 17 更新后的 `/dev/block/sde`（LUN 4）GPT 指纹校验并通过 Stage 2/Stage 5 实机基带准入，恢复双卡 5G NR SA 驻网（`NR_RSRP=-70..-80 dBm`、满格信号、IPA `pipes=4 ctrl=12/12`、AP-IMS `status=1`）；
   - 显示/GPU 双环无锁围栏同步（`both_rings=1`，跨全部进程跟踪 Ring 0 与 Ring 1）与 64 页物理段缓存维护前导 `dsb sy` 屏障，消除桌面、今日视图、地图与聚焦搜索模糊层的画面闪烁；
   - GPU 侧启用 SMMU `walk=1`、无锁 `BoImport`/`BoFree`、去重 `acquireImported` 与 8 档硬件表 GPU DCVS（550–680 MHz，触摸保持 3000 ms）；
   - CPU/L3 侧将 Cortex-X3 超大核（3.19 GHz）提升至逻辑 `cpu3`（Edge 调度器优先选取的首个性能核），配合 EPSS 满频与 1804 MHz L3；
@@ -39,7 +42,7 @@
 | 音频 | 纯内核 `IOAudio2Device` 非侵入式适配（零用户态 `ShengAudio.pdev`），具备 4096 帧精确 16 KiB 环形缓冲、3 周期平滑 ZTS 收敛、ADSP DMA 锁相时钟与 2.5 s 功放热保持。同版本实机已验证连续扬声器铃声、双卡 VoNR 听筒/免提/物理麦克风及全量 `oslog` 零过载/零时钟重锚。 | 外部音频设备与更多第三方应用兼容性。 |
 | 振动反馈 | 纯内核 `IOAudio2Device` `Actuator` 端点（Clock Domain 1）+ 缓存 SPMI 总线直驱 PM8550B HAP525（零用户态 `XiguaHaptics.pdev`）。同版本实机已验证即时键盘与系统触感、`fault=0/0` 及 `oslog` 零时钟域/过载报错。 | 更多系统与应用触感波形的实机覆盖。 |
 | 蓝牙 | 主线实机确认 `bluetoothd` 准入与共享 SMMU 路径正常；同版本实机已验证系统设置搜索、数字配对及重启后复用配对重连。 | 选定主线镜像的完整配对复测、蓝牙音频、BLE 与更多外设。 |
-| 电池与充电 | BQ28Z610 系列电量计与充电遥测已接入。早期实机使用墙充测得正向电池电流且 iOS 报告充电。 | 全电量范围、快充、温控与完整充电策略。 |
+| 电池与充电 | BQ28Z610 系列电量计与 ADSP `PMIC_RTR_ADSP_APPS` GLINK 充电遥测已接入并在主线实机验证（`online=1 vbus_uv=4889000 external=1 charging=1 errors=0 timeouts=0`），锁屏、主屏、控制中心及应用状态栏均可实时稳定显示充电标志。 | 全电量范围、快充、温控与完整充电策略。 |
 | USB | 主线实机已验证 USB CDC 实时调试通道，且 Stage 5 正常启动不再依赖主机 CDC DTR。 | 物理断线重连、panic 期间传输及其他 USB 功能。 |
 | 相机、指纹与其他外设 | 相机（Plan B 仍在独立实验中）、指纹识别及 Touch ID、GNSS、NFC 与其他传感器均未列入当前主线的已验证功能。 | 补齐端到端实机验证。 |
 
@@ -54,6 +57,8 @@
   - `kernel/gpu/`：Adreno 740 16 KiB KMD 流畅度与双环无闪烁修复、8 档 GPU DCVS 与 SM8550 EPSS CPU/L3 调频；
   - `kernel/hid/`：PMK8550/PM8550 实体电源键与音量键及 HID 输入；
   - `kernel/modem/`：MPSS/GLINK/IMSDCM 内核侧 owner 与双卡 AP-IMS `wds-bridge`；
+  - `kernel/power/`：ADSP PMIC GLINK 充电通道初始化（`AdspProbe.cpp`）与电池/外部供电充电状态上报（`XiguaBattery27.cpp`）；
+  - `kernel/security/`：`IOAESAccelerator` 本地 AKS 派生软件密钥及 AES-CBC/ECB/CTR 引擎（`NativeAES.cpp`、`OriginalAESABI.h`）；
   - `kernel/ufs/`：IO 一致性 8 槽并行 UFS 读取、WriteBooster、无锁缓冲池与块设备；
   - `kernel/usb/`：Stage 5 离线基带启动修复与 USB CDC 调试通道。
 - [patches/gpu-frontend/](patches/gpu-frontend/)：**当前仅存的用户态适配补丁**——面向 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）的 xigua iOS 27 增量补丁（`native-metal-xigua-ios27.patch`）及 arm64e LLVM IR PAC 认证工具（`xigua_rust_arm64e.cpp`），构建单一零 Vulkan `NativeAdrenoMetal.bundle` 以独立只读 GPU addon 挂载加载，不改动任何 Apple 原装用户态文件。
