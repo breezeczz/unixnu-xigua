@@ -1,6 +1,61 @@
+--- a/cpp/air-to-nir/include/air_to_nir/air_cache_cabi.h
++++ b/cpp/air-to-nir/include/air_to_nir/air_cache_cabi.h
+@@ -10,7 +10,7 @@
+ extern "C" {
+ #endif
+ 
+-#define NM_AIR_CACHE_FORMAT_VERSION UINT32_C(4) /* v4: OPT-NM1 non-bindless SB6_FS_TEX GMEM framebuffer fetch */
++#define NM_AIR_CACHE_FORMAT_VERSION UINT32_C(5) /* v5: promote f16 dfdx/dfdy/fwidth to f32 for A740 cat5 dsx/dsy */
+ #define NM_AIR_CACHE_KEY_BYTES      UINT32_C(32)
+ #define NM_AIR_CACHE_KEY_HEX_LEN    UINT32_C(65) /* 64 lowercase hex chars + NUL */
+ 
 --- a/cpp/air-to-nir/src/air_to_nir.cpp
 +++ b/cpp/air-to-nir/src/air_to_nir.cpp
-@@ -5235,6 +5235,59 @@
+@@ -4769,17 +4769,39 @@
+             nir_demote(&b_);
+             return true;
+         }
++        // Adreno A7xx cat5 dsx/dsy hardware does not support 16-bit FP16 derivatives
++        // (ir3_compiler_nir emits TYPE_F32 then ir3_set_dst_type mutates it to TYPE_F16,
++        // corrupting the derivative into binary spikes on silicon). Promote half operands
++        // to f32 before nir_ddx/nir_ddy and convert the result back to f16.
+         if (starts_with(name, "air.dfdx.") && !args.empty() && args[0].ssa) {
+-            out.ssa = nir_ddx(&b_, args[0].ssa);
++            nir_def *v = args[0].ssa;
++            if (v->bit_size == 16) {
++                out.ssa = nir_f2f16(&b_, nir_ddx(&b_, nir_f2f32(&b_, v)));
++            } else {
++                out.ssa = nir_ddx(&b_, v);
++            }
+             return true;
+         }
+         if (starts_with(name, "air.dfdy.") && !args.empty() && args[0].ssa) {
+-            out.ssa = nir_ddy(&b_, args[0].ssa);
++            nir_def *v = args[0].ssa;
++            if (v->bit_size == 16) {
++                out.ssa = nir_f2f16(&b_, nir_ddy(&b_, nir_f2f32(&b_, v)));
++            } else {
++                out.ssa = nir_ddy(&b_, v);
++            }
+             return true;
+         }
+         if (starts_with(name, "air.fwidth.") && !args.empty() && args[0].ssa) {
+-            out.ssa = nir_fadd(&b_, nir_fabs(&b_, nir_ddx(&b_, args[0].ssa)),
+-                               nir_fabs(&b_, nir_ddy(&b_, args[0].ssa)));
++            nir_def *v = args[0].ssa;
++            if (v->bit_size == 16) {
++                nir_def *v32 = nir_f2f32(&b_, v);
++                nir_def *fw32 = nir_fadd(&b_, nir_fabs(&b_, nir_ddx(&b_, v32)),
++                                         nir_fabs(&b_, nir_ddy(&b_, v32)));
++                out.ssa = nir_f2f16(&b_, fw32);
++            } else {
++                out.ssa = nir_fadd(&b_, nir_fabs(&b_, nir_ddx(&b_, v)),
++                                   nir_fabs(&b_, nir_ddy(&b_, v)));
++            }
+             return true;
+         }
+ 
+@@ -5235,6 +5257,59 @@
              out.ssa = nir_fdiv(&b_, nir_fsin(&b_, a0()), nir_fcos(&b_, a0()));
              return true;
          }
@@ -60,6 +115,16 @@
          if ((starts_with(op, "air.exp2.") || starts_with(op, "llvm.exp2.")) && a0()) {
              out.ssa = nir_fexp2(&b_, a0());
              return true;
+@@ -10209,7 +10284,8 @@
+                        starts_with(name, "air.simdgroup_") ||
+                        starts_with(name, "air.quad_") ||
+                        starts_with(name, "air.dfdx") ||
+-                       starts_with(name, "air.dfdy");
++                       starts_with(name, "air.dfdy") ||
++                       starts_with(name, "air.fwidth");
+             };
+             std::unordered_map<const AirFunction *, uint8_t> fn_conv_memo; // 1=visiting, 2=no, 3=yes
+             std::unordered_set<const StitchGraphDef *> sg_conv_vis;
 --- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
 +++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
 @@ -33,6 +33,15 @@
@@ -78,6 +143,15 @@
  #include <time.h>
  #include <unistd.h>
  #include <unordered_map>
+@@ -322,7 +331,7 @@
+         if (env[0] == '0') return NO;
+     }
+     const char *prog = getprogname();
+-    return (prog && strcmp(prog, "WindowServer") == 0) ? YES : NO;
++    return (prog && (strcmp(prog, "WindowServer") == 0 || strcmp(prog, "backboardd") == 0)) ? YES : NO;
+ }
+ // Adreno 750 shares a single FIFO CP ring across WindowServer and background Metal compute apps
+ // (e.g. llama.cpp flash-attention dispatches or heavy game shader/scene batches that can exceed 5s).
 @@ -432,7 +441,17 @@
          // Sandboxed clients (WebKit.GPU, iconservicesagent) may deny NSTemporaryDirectory() or
          // /var/tmp while allowing their Darwin user cache dir or NSCachesDirectory container.
@@ -108,7 +182,79 @@
                  [candidates addObject:[dc stringByAppendingPathComponent:@"NativeAdrenoMetalV2-air-cache"]];
              }
          }
-@@ -1009,6 +1032,11 @@
+@@ -461,19 +484,37 @@
+             const size_t len = strlen(utf8);
+             if (len >= sizeof(sCacheDir)) continue;
+ 
++#if !TARGET_OS_OSX
++            const char *progName = getprogname();
++            const BOOL isSharedCompositorCache =
++                (progName && strcmp(progName, "backboardd") == 0 &&
++                 strstr(utf8, "/Library/Caches/com.apple.backboardd/air-v3") != nullptr);
++            const NSNumber *dirMode = isSharedCompositorCache ? @0755 : @0700;
++#else
++            const BOOL isSharedCompositorCache = NO;
++            const NSNumber *dirMode = @0700;
++#endif
+             BOOL isDir = NO;
+             const BOOL exists = [fm fileExistsAtPath:dir isDirectory:&isDir];
+             if (!exists) {
+                 NSError *mkErr = nil;
+                 if (![fm createDirectoryAtPath:dir
+                    withIntermediateDirectories:YES
+-                                    attributes:@{NSFilePosixPermissions: @0700}
++                                    attributes:@{NSFilePosixPermissions: dirMode}
+                                          error:&mkErr]) {
+                     continue;
+                 }
+             } else if (!isDir) {
+                 continue;
+             }
++            if (isSharedCompositorCache) {
++                // Ensure both com.apple.backboardd and air-v3 are traversable/readable by sandboxed apps.
++                NSString *parentDir = [dir stringByDeletingLastPathComponent];
++                if (parentDir.length > 0) {
++                    (void)chmod(parentDir.fileSystemRepresentation, 0755);
++                }
++                (void)chmod(utf8, 0755);
++            }
+             if (access(utf8, W_OK | X_OK) != 0) continue;
+             memcpy(sCacheDir, utf8, len + 1u);
+             sCacheEnabled = YES;
+@@ -483,12 +524,15 @@
+     return sCacheEnabled ? sCacheDir : nullptr;
+ }
+ 
+-// Read-only kernel-mounted cross-process system AIR shader cache (/Library/GPUBundles/NativeAdrenoMetal.cache/air-v3)
+-// populated by _windowserver and readable inside every graphics sandbox (including WebKit.GPU & Safari).
++// Read-only cross-process system AIR shader cache populated by WindowServer (macOS) or
++// backboardd (iOS 27) and readable inside every graphics sandbox.
+ static const char *nm_v2_system_air_cache_dir(void) {
+-    static std::atomic<int> sState{0}; // 0=unchecked, 1=available, -1=disabled
++    static std::atomic<int> sState{0}; // 0=unchecked, 1=macOS path, 2=iOS backboardd path, -1=disabled
+     const int cur = sState.load(std::memory_order_acquire);
+     if (cur == 1) return "/Library/GPUBundles/NativeAdrenoMetal.cache/air-v3";
++#if !TARGET_OS_OSX
++    if (cur == 2) return "/var/mobile/Library/Caches/com.apple.backboardd/air-v3";
++#endif
+     if (cur == -1) return nullptr;
+     const char *disableEnv = getenv("NATIVE_METAL_DISABLE_DISK_CACHE");
+     if (disableEnv && disableEnv[0] == '1') {
+@@ -500,6 +544,13 @@
+         sState.store(1, std::memory_order_release);
+         return kSysCachePath;
+     }
++#if !TARGET_OS_OSX
++    static constexpr const char *kIosSysCachePath = "/var/mobile/Library/Caches/com.apple.backboardd/air-v3";
++    if (access(kIosSysCachePath, R_OK | X_OK) == 0) {
++        sState.store(2, std::memory_order_release);
++        return kIosSysCachePath;
++    }
++#endif
+     return nullptr;
+ }
+ #endif
+@@ -1009,6 +1060,11 @@
      return sLog;
  }
  
@@ -120,7 +266,7 @@
  static void nm_v2_oslog_err(const char *fmt, ...) {
      static std::atomic<uint32_t> sOsLogCount{0};
      const uint32_t seq = sOsLogCount.fetch_add(1u, std::memory_order_relaxed);
-@@ -1021,6 +1049,9 @@
+@@ -1021,6 +1077,9 @@
      if (n <= 0) return;
      // Driver messages carry formats, sizes, selectors and error text only, so they are public.
      os_log(nm_v2_os_log(), "nmv2-err #%u: %{public}s", seq, msg);
@@ -130,7 +276,21 @@
  }
  
  // Log each distinct (code, message) error once per process, so a refusal is visible even when the
-@@ -1186,12 +1217,17 @@
+@@ -1144,6 +1203,13 @@
+         _acceleratorPort = 0;
+         return nil;
+     }
++    // Dual-Ring GPU priority separation: pin compositor (WindowServer/backboardd) to Ring 0
++    // (foreground=0 High, background=0) and normal client apps to Ring 1 (foreground=2 Normal,
++    // background=3 Low) at device open so foreground compositor flips can preempt app launches.
++    const char *prog = getprogname();
++    const bool isCompositor =
++        (prog && (strcmp(prog, "WindowServer") == 0 || strcmp(prog, "backboardd") == 0));
++    (void)nm_v2_device_set_priority(_dev, isCompositor ? 0u : 2u, isCompositor ? 0u : 3u);
+     return self;
+ }
+ - (void)_deferIoSurfaceReleaseUntilDeviceClose:(IOSurfaceRef)surf {
+@@ -1186,12 +1252,17 @@
  }
  @end
  
@@ -148,7 +308,7 @@
  
  static NSString *const kNMV2ErrorDomain = @"org.blu-sharky.NativeAdrenoMetalV2";
  static char kNMV2DeviceStateKey = 0;
-@@ -1204,25 +1240,198 @@
+@@ -1204,25 +1275,198 @@
  }
  
  // Check sibling `NativeAdrenoMetal.publish` marker beside the bundle (Link Contract §1.2).
@@ -220,7 +380,7 @@
 +    }
 +    static std::atomic<uint32_t> sStreamed{0};
 +    const uint32_t seq = sStreamed.fetch_add(1u, std::memory_order_relaxed);
-+    if (seq >= 6u) return;
++    if (seq >= 16u) return;
 +    const char *prog = getprogname();
 +    uint32_t ptag = 0xFu;
 +    if (prog) {
@@ -356,7 +516,7 @@
  // Strict Phase 5 `import ro` allowlist: ONLY map imported IOSurface textures GPU read-only
  // when caller explicitly declares read/view-only usage (never Unknown=0, RenderTarget,
  // ShaderWrite, ShaderAtomic, or unfamiliar SPI bits).
-@@ -7055,6 +7264,7 @@
+@@ -7055,6 +7299,7 @@
      NSData *_metallibData;
      id _appleLibrary;
      NSMutableDictionary<NSString *, NMV2Function *> *_functions;
@@ -364,7 +524,7 @@
      BOOL _shaderValidationEnabled;
      NSString *_overrideTriple;
      // From the MTLCompileOptions a source library was compiled with.
-@@ -7874,8 +8084,12 @@
+@@ -7874,8 +8119,12 @@
                                                                error:(NSError **)error;
  @end
  
@@ -378,7 +538,7 @@
  - (instancetype)initWithAcceleratorPort:(io_service_t)port;
  @end
  
-@@ -10846,7 +11060,10 @@
+@@ -10846,7 +11095,10 @@
          if (outBoundOffset) *outBoundOffset = offset;
          return nm_a740_pack_ubo_descriptor(va, sz, outSlotDwords);
      }
@@ -390,7 +550,7 @@
          return NM_EMIT_ERR_INVALID_ALIGNMENT;
      }
      // Bound single UBO staging size to A740 max UBO (64 KiB * 16 = 1 MiB, or cap at 256 KiB).
-@@ -10857,7 +11074,7 @@
+@@ -10857,7 +11109,7 @@
          nm_v2_cb_has_write_to_buffer_in_current_batch(st, cmdBuf, buf, offset, (uint64_t)copyBytes);
      const BOOL writtenInSameCB =
          writtenInCurrentBatch || nm_v2_cb_has_write_to_buffer(st, cmdBuf, buf, offset, (uint64_t)copyBytes);
@@ -399,7 +559,7 @@
      // #510 F9: Any IOSurface or `bytesNoCopy` host-import buffer (`_physRange.byteExtent > 0`) can
      // alias another live import token with `GpuDirty` state; route unaligned UBOs through submit-time
      // alias-aware staging (Path 1 GPU blit or Path 2 `NMV2DeferredUboCopy`) instead of encode-time read!
-@@ -11032,8 +11249,46 @@
+@@ -11032,8 +11284,46 @@
              if (outBoundOffset) *outBoundOffset = 0ULL;
              return nm_a740_pack_ubo_descriptor(deferredStage->_res.gpu_va, (uint64_t)copyBytes, outSlotDwords);
          }
@@ -448,7 +608,7 @@
          return NM_EMIT_ERR_INVALID_ALIGNMENT;
      }
      // #510 P5-11: All aliasable (`_physRange.byteExtent > 0`) buffers already took the deferred
-@@ -12776,7 +13031,7 @@
+@@ -12776,7 +13066,7 @@
  - (MTLLibraryType)type { return _libraryType; }
  - (NSString *)installName { return _installName; }
  - (NSArray<NSString *> *)functionNames { return _functions.allKeys ?: @[]; }
@@ -457,7 +617,16 @@
  - (NSData *)bitcodeData { return _metallibData; }
  - (BOOL)shaderValidationEnabled { return _shaderValidationEnabled; }
  - (void)setShaderValidationEnabled:(BOOL)enabled { _shaderValidationEnabled = enabled; }
-@@ -17408,7 +17663,7 @@
+@@ -13790,6 +14080,8 @@
+     self = [super init];
+     if (!self) return nil;
+     _maxCommandBufferCount = 64;
++    _gpuPriority = 2; // MTLGPUPriorityNormal (Ring 1); avoids 0 (High / Ring 0) when only bg priority is set
++    _bgPriority = 3;  // MTLGPUPriorityLow (Ring 1)
+     _executionEnabled = YES;
+     _queueCond = [[NSCondition alloc] init];
+     _enqueuedOrder = [[NSMutableArray alloc] init];
+@@ -17408,7 +17700,7 @@
  - (void)useResidencySets:(const id<MTLResidencySet> __nonnull [__nonnull])residencySets count:(NSUInteger)count {
      if (_cmdBuf) [_cmdBuf useResidencySets:residencySets count:count];
  }
@@ -466,7 +635,7 @@
      // Pass D1/D2 P1 + #510 P1 #5 / P2 #17: Emit barrier even when _hasGpuCommands == NO to sync prior CBs,
      // and seal any pending shadow write for `resource` (checking BOTH plane 0 and plane 1!) so CPU access sees published data.
      if (_cmdBuf && _cmdBuf->_batch) {
-@@ -17456,19 +17711,23 @@
+@@ -17456,19 +17748,23 @@
          }
      }
  }
@@ -493,7 +662,7 @@
  }
  - (void)optimizeContentsForTexture:(id<MTLTexture>)texture readAccessPattern:(NSInteger)pattern readAccessor:(NSInteger)accessor {
      (void)texture; (void)pattern; (void)accessor;
-@@ -20797,11 +21056,12 @@
+@@ -20797,11 +21093,12 @@
  - (void)setStencilStoreActionOptions:(MTLStoreActionOptions)storeActionOptions { (void)storeActionOptions; }
  - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {
      if (!_ended && _cmdBuf && _cmdBuf->_batch) {
@@ -508,7 +677,7 @@
              (after == MTLRenderStageFragment) &&
              (before == MTLRenderStageFragment);
          const int32_t rc = nm_v2_batch_barrier(_cmdBuf->_batch, fbFetchOnly ? 2u : 1u, 1u);
-@@ -20819,11 +21079,15 @@
+@@ -20819,11 +21116,15 @@
      (void)resources; (void)count;
      [self memoryBarrierWithScope:MTLBarrierScopeBuffers afterStages:after beforeStages:before];
  }
@@ -526,7 +695,7 @@
  - (void)useResourceGroup:(id)group usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages {
      if (![group isKindOfClass:[NMV2ResourceGroup class]]) return;
      NMV2ResourceGroup *rg = (NMV2ResourceGroup *)group;
-@@ -21794,8 +22058,11 @@
+@@ -21794,8 +22095,11 @@
                              : nm_a740_pack_buffer_descriptor(va, sz, slotPtr(NM_A740_SLOT_BUFFER_BASE + slot)));
                      if (pst != NM_EMIT_OK) {
                          [self _recordError:NM_V2_ERR_INVALID_ARG
@@ -540,7 +709,7 @@
                          return NO;
                      }
                      if (hasChosenRes) {
-@@ -23227,7 +23494,7 @@
+@@ -23227,7 +23531,7 @@
      [self memoryBarrierWithScope:MTLBarrierScopeBuffers afterStages:after beforeStages:before];
  }
  - (void)textureBarrier {
@@ -549,7 +718,7 @@
  }
  - (void)endEncoding {
      _ended = YES;
-@@ -23421,7 +23688,17 @@
+@@ -23421,7 +23725,17 @@
      return (st && st->_devInfo.chip_id == NM_ADRENO750_CHIP_ID) ? @"Adreno750" : @"Adreno740";
  }
  - (BOOL)supportsFeatureSet:(NSUInteger)featureSet {
@@ -567,7 +736,7 @@
  }
  - (BOOL)deviceSupportsFeatureSet:(NSUInteger)featureSet {
      return [self supportsFeatureSet:featureSet];
-@@ -23758,6 +24035,25 @@
+@@ -23758,6 +24072,25 @@
  - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
  - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
      switch (gpuFamily) {
@@ -593,7 +762,7 @@
          case MTLGPUFamilyCommon1:
          case MTLGPUFamilyCommon2:
          case MTLGPUFamilyCommon3:
-@@ -25685,6 +25981,7 @@
+@@ -25685,6 +26018,7 @@
      lib->_device = (id<MTLDevice>)self;
      lib->_metallibData = compactData;
      lib->_functions = [[NSMutableDictionary alloc] initWithCapacity:count];
@@ -601,7 +770,7 @@
      for (uint32_t i = 0; i < count; ++i) {
          NSString *fnName = [NSString stringWithUTF8String:funcs[i].name];
          if (!fnName || fnName.length == 0) continue;
-@@ -25698,6 +25995,9 @@
+@@ -25698,6 +26032,9 @@
              case NM_AIR_STAGE_COMPUTE:  fn->_functionType = MTLFunctionTypeKernel; break;
              default:                    fn->_functionType = MTLFunctionTypeVisible; break;
          }
@@ -611,7 +780,7 @@
          memcpy(fn->_bitCodeHash, funcs[i].sha256, 32);
          lib->_functions[fnName] = fn;
      }
-@@ -27950,6 +28250,9 @@
+@@ -27950,6 +28287,9 @@
      }
      return pso;
  }
@@ -621,7 +790,7 @@
  
  - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                             options:(MTLPipelineOption)options
-@@ -28491,6 +28794,7 @@
+@@ -28491,6 +28831,7 @@
  @implementation NativeAdrenoMetalDevice
  
  - (instancetype)initWithAcceleratorPort:(io_service_t)port {
@@ -629,7 +798,7 @@
      // Keep this IOGPUMetalDevice discovery shell alive forever because -[IOGPUMetalDevice dealloc]
      // crashes tearing down uninitialized _deviceRef state when IOGPUMetalDevice's own private
      // initializer was not run. The registered Metal device returned to callers is our separate
-@@ -28502,15 +28806,50 @@
+@@ -28502,15 +28843,50 @@
      NMV2_LOCK_RAW(sKeptShellsLock) {
          [keptShells addObject:self];
      }

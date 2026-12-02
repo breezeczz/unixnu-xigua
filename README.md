@@ -4,15 +4,18 @@
 
 ## 当前主线
 
-2026-12-02 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal**，使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。相比 2026-11-24 的 Route 2（Metal2Vulkan + Turnip）主线，当前主线完成了以下关键演进：
+2026-12-03 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal**，使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。相比 2026-11-24 的 Route 2（Metal2Vulkan + Turnip）主线，当前主线完成了以下关键演进：
 
 - **GPU 前端全面切换至零 Vulkan NativeMetal（Route 3）**：
-  - 基于上游 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.19 MB，5 文件只读 addon，单 CDHash `81b313ba`，**彻底移除 `libvulkan` / Turnip / `metal2vulkan` 与 `m2v` 中间层**），直接经由 `air-to-nir` + `pm4-a740` + `metal-plan` 向 Adreno 740 KMD 提交原生 PM4 命令流；
+  - 基于上游 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.19 MB，5 文件只读 addon，单 CDHash `a2f36811`，**彻底移除 `libvulkan` / Turnip / `metal2vulkan` 与 `m2v` 中间层**），直接经由 `air-to-nir` + `pm4-a740` + `metal-plan` 向 Adreno 740 KMD 提交原生 PM4 命令流；
   - 新增 `xigua_rust_arm64e.cpp` LLVM IR PAC 认证重写，通过 0 非认证 `blr`、0 `xpaci` 与 521 个 24A446 运行时导入严格审计；
-  - 补齐 iOS 27 专属适配：iOS GPU Family（`Apple1..3`，对 `RenderBox.framework` 隔离 `Apple3`）与 `iOS_GPUFamily1..5` 上报、`externFunctionNames`（metallib TYPE 5）、`air.sincos.*`/`air.sinpi.*`/`air.cospi.*`/`air.tanpi.*`/`air.modf.*` 内建函数（修复 `MercuryPosterExtension` 3D 壁纸编译），以及 `nm_v2_batch_blit_copy_buffer_before_active_pass`（通过 RenderPass 前置 `CP_MEMCPY` 修复 `iconservicesagent` 与小组件在 RenderPass 内 4B/8B 偏移 UBO 的对齐打包问题）；
-  - 实机验证 31 个 Metal 进程全程 **0 驱动错误、0 GPU fault/hang、0 panic**，锁屏 3D 动态壁纸、主屏全部系统 App 图标、天气/日历/地图/备忘录/股市小组件与 Spotlight 实时高斯模糊均完整渲染；GPU 活跃显存降至 **`liveMiB=30 MiB`**（对比 Route 2 主线的 `1002–1199 MiB` 降低约 **35–40×**），`boot.img` 体积由 86.3 MB 缩减至 76.9 MB。
+  - 补齐 iOS 27 专属适配与根源修复：iOS GPU Family（`Apple1..3`，对 `RenderBox.framework` 隔离 `Apple3`）与 `iOS_GPUFamily1..5` 上报、`externFunctionNames`（metallib TYPE 5）、`air.sincos.*`/`air.sinpi.*`/`air.cospi.*`/`air.tanpi.*`/`air.modf.*` 内建函数、RenderPass 前置 `CP_MEMCPY` 解决 4B/8B 偏移 UBO 打包问题；
+  - **修复 FP16 导数壁纸噪点**：Adreno A740 `cat5 dsx/dsy` 硬件不支持 16-bit FP16 导数，在 `air_to_nir.cpp` 将 `air.dfdx.f16`/`air.dfdy.f16`/`air.fwidth.f16` 提升至 `f32` 计算（`cov.f16f32` → `dsx/dsy (f32)` → `cov.f32f16`）并升级 `NM_AIR_CACHE_FORMAT_VERSION` 至 `v5`，彻底消除 `MercuryPosterExtension`（`celosia::fragmentShader`）壁纸高频噪点；
+  - **消除应用冷启动/打开“设置”卡顿**：为 `backboardd` 开启实时执行线程、严格分离 GPU 双环优先级（合成器独占 Ring 0，普通应用默认 Normal/Low 落入 Ring 1），并开放 `/var/mobile/Library/Caches/com.apple.backboardd/air-v3`（`0755`）跨进程共享 AIR→IR3 磁盘缓存；实机滑动“设置”期间 70/85 帧命中 120 Hz（`<=8.5 ms`），`fence_ge_8ms` 增量为 `0`；
+  - 实机验证 0 驱动错误、0 GPU fault/hang、0 panic、`map_errors=0`、`latch_errors=0`，锁屏 3D 动态壁纸平滑无噪点、主屏图标/小组件/Liquid Glass 与“设置”打开滑动均流畅清晰；`boot.img` 体积由 86.3 MB 缩减至 76.9 MB。
 - **纯内核音频与触感栈（零用户态音频/触感插件）**：`XiguaIOA2Device` 直接在内核态向原装 `IOAudio2Family` / `audiomxd` 发布 `Speaker`、`Receiver`、`HPMic` 与 `Actuator` 四个端点，彻底移除了旧版用户态 `ShengAudio.pdev` 与 `XiguaHaptics.pdev`；SPMI 总线映射缓存直驱 PM8550B HAP525 线性马达，消除多秒触感延迟与播放卡顿/爆音。
-- **120 Hz 流畅度与双环无闪烁内核基线（Smoothness R1–R5 + Dual-Ring No-Flicker，内核 `0e21f8bd`）**：
+- **120 Hz 流畅度、双环无闪烁与 ColorOS 17 LUN4 蜂窝兼容内核基线（内核 `517c7935`）**：
+  - 同步 ColorOS 17 更新后的 `/dev/block/sde`（LUN 4）GPT 指纹校验并通过 Stage 2/Stage 5 实机基带准入，恢复双卡 5G NR SA 驻网（`NR_RSRP=-72 dBm`、满格信号、IPA `pipes=4 ctrl=12/12`、AP-IMS `status=1`）；
   - 显示/GPU 双环无锁围栏同步（`both_rings=1`，跨全部进程跟踪 Ring 0 与 Ring 1）与 64 页物理段缓存维护前导 `dsb sy` 屏障，消除桌面、今日视图、地图与聚焦搜索模糊层的画面闪烁；
   - GPU 侧启用 SMMU `walk=1`、无锁 `BoImport`/`BoFree`、去重 `acquireImported` 与 8 档硬件表 GPU DCVS（550–680 MHz，触摸保持 3000 ms）；
   - CPU/L3 侧将 Cortex-X3 超大核（3.19 GHz）提升至逻辑 `cpu3`（Edge 调度器优先选取的首个性能核），配合 EPSS 满频与 1804 MHz L3；
