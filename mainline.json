@@ -1,7 +1,7 @@
 {
-  "selected_at": "2026-12-02T19:13:07Z",
+  "selected_at": "2026-12-03T04:05:52Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal mainline (strict-prelinked ColorOS 17 LUN4 GPT + ADSP charger GLINK/battery + local AKS-derived IOAESAccelerator software key kernel d8ec4a64, UniXNU/NativeMetal 2077 @ d339595 + iOS 27 arm64e adaptations + f16 derivative f32 promotion + backboardd RT executors + Dual-Ring GPU priority separation + cross-process AIR-v5 cache + ImageIO newTextureLayoutWithDescriptor/Mac family guards, pure-kernel IOAudio2 Audio/Actuator, Smoothness R5 + Dual-Ring No-Flicker, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
+  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal mainline (strict-prelinked ColorOS 17 LUN4 GPT + ADSP charger GLINK/battery + local AKS-derived IOAESAccelerator + non-MNT_CPROTECT data-protection compatibility kernel 552eb72d, UniXNU/NativeMetal 2077 @ d339595 + iOS 27 arm64e adaptations + f16 derivative f32 promotion + backboardd RT executors + Dual-Ring GPU priority separation + cross-process AIR-v5 cache + NMV2LinearTextureLayout linear block layout + Mac family guards, pure-kernel IOAudio2 Audio/Actuator, Smoothness R5 + Dual-Ring No-Flicker, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,19 +10,19 @@
   },
   "artifacts": {
     "boot_image": {
-      "sha256": "661d1350e4c0f835ade37c6a420b6d3b5b40bd3af312b8d45cfaa6d6eb5dd5c4",
+      "sha256": "30cc00baf02276e2475953a4ed3f7a4ca01526607aba5b1f128d9cb7f6cb760c",
       "bytes": 76861440
     },
     "prelinked_kernel": {
-      "sha256": "d8ec4a648b6aa6d75bfcbc42781e63643dc81cee6c4060c9940d119a38ad63a7",
+      "sha256": "552eb72d7d4e7941a328245bb9db387f3e411ff50450739220d90202a6218bb0",
       "bytes": 116129792
     },
     "native_kernel": {
-      "sha256": "3a8b181936416ba1693b4011c363a57bcdbf71a025d23123905083d65ec5c559",
-      "bytes": 42667528
+      "sha256": "9ee638045e69bb263de30d075cf19da4fa43716978ecd290eb49940499daf517",
+      "bytes": 42667680
     },
     "packed_kernel": {
-      "sha256": "8f3a932f37825ef36ab18e480c0d9d63678bfc2b43697d8402941c5b6dd03a60",
+      "sha256": "3de5b30b6359d6903ddc737627ec340aee82fc87a2644cc1065b0a7ad732558a",
       "bytes": 57272656
     }
   },
@@ -39,10 +39,10 @@
   "gpu_frontend": {
     "architecture": "route3-native-metal",
     "zero_vulkan": true,
-    "addon_sha256": "4851459a4b57e78bac44fb25c143d5fca1f52921345a868582e0a847ccb53ff3",
-    "trust_sha256": "41ef292e38ec9f31fcc97daefd4840022b644b7c1b5f9a728ba92c13d10d65ea",
+    "addon_sha256": "bfe80757aea181295b05ae42c02008ee24c703c1cc277f60b1af869d9e4b4b3e",
+    "trust_sha256": "f87788a1959ab8a9cd70b53cfc9782294235db9bbd714056598ed999e24cc6bf",
     "owner_cdhashes": [
-      "37154897fba08721d1305caaafb9f9656b5ddacf"
+      "72421e03a933cd1eb305c8e17bf50e105c40991e"
     ],
     "file_count": 5
   },

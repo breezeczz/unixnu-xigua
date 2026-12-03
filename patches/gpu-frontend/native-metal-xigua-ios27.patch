@@ -735,7 +735,197 @@
  }
  - (void)endEncoding {
      _ended = YES;
-@@ -23421,7 +23735,17 @@
+@@ -23326,6 +23640,189 @@
+ }
+ @end
+ 
++// Linear block-compressed texture layout for Apple SPI `-[MTLDevice newTextureLayoutWithDescriptor:isHeapOrBufferBacked:]`
++// used by iOS ImageIO (ASTCTwiddler in SpringBoard/SplashBoard app snapshots & Safari TabSnapshotCache).
++// Uses the linear row-major block layout with watermark "DroidVM linear 1" so ImageIO encodes and decodes
++// block-compressed `.ktx` / `ATX ` snapshots cleanly instead of seeing watermark=0 / tempLinearBufferSize=0.
++typedef struct {
++    uint64_t words[2];
++} NMV2LayoutWatermark;
++
++static bool nm_v2_block_layout_format(MTLPixelFormat format,
++                                      NSUInteger &blockBytes,
++                                      NSUInteger &blockW,
++                                      NSUInteger &blockH) {
++    switch ((NSUInteger)format) {
++        // ASTC sRGB (186..200), LDR (204..218), HDR (222..236)
++        case 186: case 204: case 222: blockBytes = 16; blockW = 4;  blockH = 4;  return true;
++        case 187: case 205: case 223: blockBytes = 16; blockW = 5;  blockH = 4;  return true;
++        case 188: case 206: case 224: blockBytes = 16; blockW = 5;  blockH = 5;  return true;
++        case 189: case 207: case 225: blockBytes = 16; blockW = 6;  blockH = 5;  return true;
++        case 190: case 208: case 226: blockBytes = 16; blockW = 6;  blockH = 6;  return true;
++        case 192: case 210: case 228: blockBytes = 16; blockW = 8;  blockH = 5;  return true;
++        case 193: case 211: case 229: blockBytes = 16; blockW = 8;  blockH = 6;  return true;
++        case 194: case 212: case 230: blockBytes = 16; blockW = 8;  blockH = 8;  return true;
++        case 195: case 213: case 231: blockBytes = 16; blockW = 10; blockH = 5;  return true;
++        case 196: case 214: case 232: blockBytes = 16; blockW = 10; blockH = 6;  return true;
++        case 197: case 215: case 233: blockBytes = 16; blockW = 10; blockH = 8;  return true;
++        case 198: case 216: case 234: blockBytes = 16; blockW = 10; blockH = 10; return true;
++        case 199: case 217: case 235: blockBytes = 16; blockW = 12; blockH = 10; return true;
++        case 200: case 218: case 236: blockBytes = 16; blockW = 12; blockH = 12; return true;
++        // EAC / ETC2 / BC1 / BC4 (8 bytes per 4x4 block)
++        case 130: case 131: case 140: case 141:
++        case 170: case 172: case 180: case 181: case 182: case 183:
++            blockBytes = 8; blockW = 4; blockH = 4; return true;
++        // EAC RG/RGBA / BC2 / BC3 / BC5 / BC6H / BC7 (16 bytes per 4x4 block)
++        case 132: case 133: case 134: case 135:
++        case 142: case 143: case 150: case 151: case 152: case 153:
++        case 174: case 176: case 178: case 179:
++            blockBytes = 16; blockW = 4; blockH = 4; return true;
++        default:
++            return false;
++    }
++}
++
++@interface NMV2LinearTextureLayout : NSObject
+++ (instancetype)layoutWithDescriptor:(MTLTextureDescriptor *)d;
++- (NSUInteger)size;
++- (NSUInteger)alignment;
++- (MTLSize)copyGranularity;
++- (NMV2LayoutWatermark)watermark;
++- (void)initializeTextureMemory:(void *)memory;
++- (void)finalizeTextureMemory:(void *)memory;
++- (void)copyFromLinearBytes:(const void *)bytes
++               linearOffset:(NSUInteger)offset
++          linearBytesPerRow:(NSUInteger)rowBytes
++        linearBytesPerImage:(NSUInteger)imageBytes
++            toTextureMemory:(void *)memory
++               textureSlice:(NSUInteger)slice
++               textureLevel:(NSUInteger)level
++              textureRegion:(MTLRegion)region;
++- (void)copyFromTextureMemory:(const void *)memory
++                 textureSlice:(NSUInteger)slice
++                 textureLevel:(NSUInteger)level
++                textureRegion:(MTLRegion)region
++                toLinearBytes:(void *)bytes
++                 linearOffset:(NSUInteger)offset
++            linearBytesPerRow:(NSUInteger)rowBytes
++          linearBytesPerImage:(NSUInteger)imageBytes;
++@end
++
++@implementation NMV2LinearTextureLayout {
++    NSUInteger _block, _bw, _bh, _width, _height, _depth, _levels, _slices, _chain;
++}
++
+++ (instancetype)layoutWithDescriptor:(MTLTextureDescriptor *)d {
++    NSUInteger blockBytes = 0, bw = 0, bh = 0;
++    if (!d || !nm_v2_block_layout_format(d.pixelFormat, blockBytes, bw, bh)) {
++        return nil;
++    }
++    NMV2LinearTextureLayout *layout = [self new];
++    layout->_block = blockBytes;
++    layout->_bw = bw;
++    layout->_bh = bh;
++    layout->_width = std::max<NSUInteger>(d.width, 1);
++    layout->_height = std::max<NSUInteger>(d.height, 1);
++    layout->_depth = (d.textureType == MTLTextureType3D) ? std::max<NSUInteger>(d.depth, 1) : 1;
++    layout->_levels = std::max<NSUInteger>(d.mipmapLevelCount, 1);
++    const bool cube = (d.textureType == MTLTextureTypeCube || d.textureType == MTLTextureTypeCubeArray);
++    layout->_slices = std::max<NSUInteger>(d.arrayLength, 1) * (cube ? 6u : 1u);
++    for (NSUInteger level = 0; level < layout->_levels; ++level) {
++        layout->_chain += [layout imageBytes:level] * [layout levelDepth:level];
++    }
++    return layout;
++}
++
++- (NSUInteger)levelDepth:(NSUInteger)level { return std::max<NSUInteger>(_depth >> level, 1); }
++- (NSUInteger)blocksAcross:(NSUInteger)level { return (std::max<NSUInteger>(_width >> level, 1) + _bw - 1) / _bw; }
++- (NSUInteger)blocksDown:(NSUInteger)level { return (std::max<NSUInteger>(_height >> level, 1) + _bh - 1) / _bh; }
++- (NSUInteger)rowBytes:(NSUInteger)level { return [self blocksAcross:level] * _block; }
++- (NSUInteger)imageBytes:(NSUInteger)level { return [self rowBytes:level] * [self blocksDown:level]; }
++
++- (NSUInteger)offsetOfSlice:(NSUInteger)slice level:(NSUInteger)level {
++    NSUInteger at = slice * _chain;
++    for (NSUInteger l = 0; l < level; ++l) {
++        at += [self imageBytes:l] * [self levelDepth:l];
++    }
++    return at;
++}
++
++- (NSUInteger)size { return _chain * _slices; }
++- (NSUInteger)alignment { return 16384; }
++- (MTLSize)copyGranularity { return MTLSizeMake(_bw, _bh, 1); }
++
++- (NMV2LayoutWatermark)watermark {
++    static const char mark[16] = {'D','r','o','i','d','V','M',' ','l','i','n','e','a','r',' ','1'};
++    NMV2LayoutWatermark wm;
++    memcpy(&wm, mark, sizeof(wm));
++    return wm;
++}
++
++- (void)initializeTextureMemory:(void *)memory { (void)memory; }
++- (void)finalizeTextureMemory:(void *)memory { (void)memory; }
++
++- (void)moveRegion:(MTLRegion)region
++             slice:(NSUInteger)slice
++             level:(NSUInteger)level
++            memory:(uint8_t *)memory
++            linear:(uint8_t *)linear
++          rowBytes:(NSUInteger)rowBytes
++        imageBytes:(NSUInteger)imageBytes
++          toMemory:(bool)toMemory {
++    if (!memory || !linear || slice >= _slices || level >= _levels) return;
++    const NSUInteger across = [self blocksAcross:level];
++    const NSUInteger down = [self blocksDown:level];
++    const NSUInteger depth = [self levelDepth:level];
++    const NSUInteger bx = region.origin.x / _bw;
++    const NSUInteger by = region.origin.y / _bh;
++    if (bx >= across || by >= down || region.origin.z >= depth) return;
++    const NSUInteger bw = std::min((region.origin.x + region.size.width + _bw - 1) / _bw, across) - bx;
++    const NSUInteger bh = std::min((region.origin.y + region.size.height + _bh - 1) / _bh, down) - by;
++    const NSUInteger bd = std::min<NSUInteger>(region.origin.z + std::max<NSUInteger>(region.size.depth, 1), depth) - region.origin.z;
++    const NSUInteger row = [self rowBytes:level];
++    const NSUInteger image = [self imageBytes:level];
++    uint8_t *base = memory + [self offsetOfSlice:slice level:level];
++    for (NSUInteger z = 0; z < bd; ++z) {
++        for (NSUInteger y = 0; y < bh; ++y) {
++            uint8_t *texel = base + (region.origin.z + z) * image + (by + y) * row + bx * _block;
++            uint8_t *line = linear + z * imageBytes + y * rowBytes;
++            if (toMemory) {
++                memcpy(texel, line, bw * _block);
++            } else {
++                memcpy(line, texel, bw * _block);
++            }
++        }
++    }
++}
++
++- (void)copyFromLinearBytes:(const void *)bytes
++               linearOffset:(NSUInteger)offset
++          linearBytesPerRow:(NSUInteger)rowBytes
++        linearBytesPerImage:(NSUInteger)imageBytes
++            toTextureMemory:(void *)memory
++               textureSlice:(NSUInteger)slice
++               textureLevel:(NSUInteger)level
++              textureRegion:(MTLRegion)region {
++    if (!bytes) return;
++    [self moveRegion:region slice:slice level:level memory:(uint8_t *)memory
++              linear:(uint8_t *)bytes + offset rowBytes:rowBytes imageBytes:imageBytes toMemory:true];
++}
++
++- (void)copyFromTextureMemory:(const void *)memory
++                 textureSlice:(NSUInteger)slice
++                 textureLevel:(NSUInteger)level
++                textureRegion:(MTLRegion)region
++                toLinearBytes:(void *)bytes
++                 linearOffset:(NSUInteger)offset
++            linearBytesPerRow:(NSUInteger)rowBytes
++          linearBytesPerImage:(NSUInteger)imageBytes {
++    if (!bytes) return;
++    [self moveRegion:region slice:slice level:level memory:(uint8_t *)memory
++              linear:(uint8_t *)bytes + offset rowBytes:rowBytes imageBytes:imageBytes toMemory:false];
++}
++
++@end
++
+ // ============================================================================
+ // Dynamic _MTLDevice Subclass Methods (WindowServer / CoreAnimation / MPS SPIs)
+ // ============================================================================
+@@ -23421,7 +23918,17 @@
      return (st && st->_devInfo.chip_id == NM_ADRENO750_CHIP_ID) ? @"Adreno750" : @"Adreno740";
  }
  - (BOOL)supportsFeatureSet:(NSUInteger)featureSet {
@@ -753,7 +943,7 @@
  }
  - (BOOL)deviceSupportsFeatureSet:(NSUInteger)featureSet {
      return [self supportsFeatureSet:featureSet];
-@@ -23758,9 +24082,30 @@
+@@ -23758,9 +24265,30 @@
  - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
  - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
      switch (gpuFamily) {
@@ -784,7 +974,7 @@
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Wdeprecated-declarations"
          case MTLGPUFamilyMac1:
-@@ -23768,6 +24113,7 @@
+@@ -23768,6 +24296,7 @@
          case MTLGPUFamilyMac2:
          case MTLGPUFamilyMetal3:
              return YES;
@@ -792,7 +982,7 @@
          default:
              // Honest capability reporting: do NOT claim unsupported Apple imageblock tile families.
              return NO;
-@@ -24246,6 +24592,15 @@
+@@ -24246,6 +24775,15 @@
                      (unsigned long)(desc ? desc.usage : 0),
                      detail[0] ? " detail=" : "",
                      detail);
@@ -808,7 +998,7 @@
  }
  
  - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)desc {
-@@ -25685,6 +26040,7 @@
+@@ -25685,6 +26223,7 @@
      lib->_device = (id<MTLDevice>)self;
      lib->_metallibData = compactData;
      lib->_functions = [[NSMutableDictionary alloc] initWithCapacity:count];
@@ -816,7 +1006,7 @@
      for (uint32_t i = 0; i < count; ++i) {
          NSString *fnName = [NSString stringWithUTF8String:funcs[i].name];
          if (!fnName || fnName.length == 0) continue;
-@@ -25698,6 +26054,9 @@
+@@ -25698,6 +26237,9 @@
              case NM_AIR_STAGE_COMPUTE:  fn->_functionType = MTLFunctionTypeKernel; break;
              default:                    fn->_functionType = MTLFunctionTypeVisible; break;
          }
@@ -826,7 +1016,7 @@
          memcpy(fn->_bitCodeHash, funcs[i].sha256, 32);
          lib->_functions[fnName] = fn;
      }
-@@ -27950,6 +28309,9 @@
+@@ -27950,6 +28492,9 @@
      }
      return pso;
  }
@@ -836,7 +1026,7 @@
  
  - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                             options:(MTLPipelineOption)options
-@@ -28171,6 +28533,10 @@
+@@ -28171,6 +28716,10 @@
  // AvatarKit / VFX), and `_MTLDeviceFeatureQueries` answers that the generic Mac2 feature profile
  // gets wrong for this driver.
  - (BOOL)depth24Stencil8PixelFormatSupported { return NO; }
@@ -847,23 +1037,21 @@
  // sampleTimestamps:gpuTimestamp: reports nanoseconds.
  - (uint64_t)queryTimestampFrequency { return 1000000000ULL; }
  - (NSUInteger)maxArgumentBufferSamplerCount { return 2048; }
-@@ -28254,6 +28620,15 @@
+@@ -28254,6 +28803,13 @@
      (void)descriptor;
      return nil;
  }
 +// Apple SPI texture-layout / raw-memory texture hooks called by iOS ImageIO (ASTCTwiddler in
-+// MobileSafari TabSnapshotCache) without checking respondsToSelector:. Returning nil cleanly
-+// triggers ImageIO's non-twiddled fallback instead of crashing with doesNotRecognizeSelector:.
++// SpringBoard/SplashBoard app snapshots & MobileSafari TabSnapshotCache).
 +- (id)newTextureLayoutWithDescriptor:(MTLTextureDescriptor *)descriptor
 +                isHeapOrBufferBacked:(BOOL)isHeapOrBufferBacked {
-+    (void)descriptor;
 +    (void)isHeapOrBufferBacked;
-+    return nil;
++    return [NMV2LinearTextureLayout layoutWithDescriptor:descriptor];
 +}
  // -newSharedTextureWithDescriptor: / -newSharedTextureWithHandle: are left to _MTLDevice, which builds them on
  // -copyIOSurfaceSharedTextureProperties: and -newTextureWithDescriptor:iosurface:plane: above.
  // `_MTLDevice` answers these with nil; say so once per process.
-@@ -28491,6 +28866,7 @@
+@@ -28491,6 +29047,7 @@
  @implementation NativeAdrenoMetalDevice
  
  - (instancetype)initWithAcceleratorPort:(io_service_t)port {
@@ -871,7 +1059,7 @@
      // Keep this IOGPUMetalDevice discovery shell alive forever because -[IOGPUMetalDevice dealloc]
      // crashes tearing down uninitialized _deviceRef state when IOGPUMetalDevice's own private
      // initializer was not run. The registered Metal device returned to callers is our separate
-@@ -28502,15 +28878,50 @@
+@@ -28502,15 +29059,50 @@
      NMV2_LOCK_RAW(sKeptShellsLock) {
          [keptShells addObject:self];
      }
@@ -903,16 +1091,16 @@
 +#if !TARGET_OS_OSX
 +        if (isBackboard) nm_v2_ios27_mark(port, 0x68f2u);
 +#endif
-+        return nil;
-+    }
+         return nil;
+     }
+-    return (NativeAdrenoMetalDevice *)nm_v2_make_metal_device(state);
 +    id deviceObj = nm_v2_make_metal_device(state);
 +    if (!deviceObj) {
 +#if !TARGET_OS_OSX
 +        if (isBackboard) nm_v2_ios27_mark(port, 0x68f2u);
 +#endif
-         return nil;
-     }
--    return (NativeAdrenoMetalDevice *)nm_v2_make_metal_device(state);
++        return nil;
++    }
 +#if !TARGET_OS_OSX
 +    if (isBackboard) {
 +        nm_v2_ios27_mark(port, 0x6802u);
