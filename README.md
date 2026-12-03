@@ -16,8 +16,9 @@
   - **消除应用冷启动/打开“设置”卡顿**：为 `backboardd` 开启实时执行线程、严格分离 GPU 双环优先级（合成器独占 Ring 0，普通应用默认 Normal/Low 落入 Ring 1），并开放 `/var/mobile/Library/Caches/com.apple.backboardd/air-v3`（`0755`）跨进程共享 AIR→IR3 磁盘缓存；实机滑动“设置”与 Safari 期间 76.8%–86% 帧命中 120 Hz（`<=8.5 ms`），`fence_ge_8ms` 增量为 `0`；
   - 实机连续多轮全应用验证（Safari 联网网页与滑动、无边记 + PencilKit 手写笔迹、音乐、股市、时钟、今日视图、App 切换器缩略图、地图 3D 地球、App Store、照片、天气、备忘录、设置、日历、控制中心 Liquid Glass 高斯模糊）0 驱动错误、0 GPU fault/hang、0 panic、`map_errors=0`、`latch_errors=0`。
 - **纯内核音频与触感栈（零用户态音频/触感插件）**：`XiguaIOA2Device` 直接在内核态向原装 `IOAudio2Family` / `audiomxd` 发布 `Speaker`、`Receiver`、`HPMic` 与 `Actuator` 四个端点，彻底移除了旧版用户态 `ShengAudio.pdev` 与 `XiguaHaptics.pdev`；SPMI 总线映射缓存直驱 PM8550B HAP525 线性马达，消除多秒触感延迟与播放卡顿/爆音。
-- **动态温控/调频、不限时常驻、「文件」App 根挂载修复、120 Hz 流畅度、多任务快照兼容、充电显示、本地安全软件 AES 与 ColorOS 17 LUN4 蜂窝兼容内核基线（内核 `daeb68b4`）**：
-  - **支持关闭自动重启定时（不限时常驻）**：在 `kernel/usb/XiguaRecovery.c` 支持 `xigua27-recovery-seconds=0` 禁用有限定时自动重启（保留每 2 秒 Gunyah 硬件看门狗正常喂狗，测试镜像传 `60..1800` 或缺省仍维持有限回归定时）。
+- **动态温控/调频、不限时常驻、启动期显示就绪屏障、「文件」App 根挂载修复、120 Hz 流畅度、多任务快照兼容、充电显示、本地安全软件 AES 与 ColorOS 17 LUN4 蜂窝兼容内核基线（内核 `fbc68250`）**：
+  - **支持关闭自动重启定时（不限时常驻）**：在 `kernel/usb/XiguaRecovery.c` 支持 `xigua27-recovery-seconds=0` 禁用有限定时自动重启（使用 `UINT64_C(0x7fffffffffffffff)` 无溢出无限截止时间，保留每 2 秒 Gunyah 硬件看门狗正常喂狗；测试镜像传 `60..1800` 或缺省仍维持有限回归定时）。
+  - **彻底消除开机 `backboardd` / `SpringBoard` 显示注册竞态重启**：定位到旧版 `GpuPowerProbe.cpp::zapEnd()` 遗留的 2 s 调试等待与 `XiguaRecovery.c` 2 s 首次轮询导致 `IOMobileFramebufferLegacy` 注册晚于 `backboardd` 调用 `iomfb_populate_all_display_infos()`（从而触发 `SpringBoard` `FBSDisplayMonitor.m:66 [displays count] > 0` 连续崩溃并令 `launchd` 在 +80 s 主动重启）；移除 `zapEnd()` 2 s 休眠、在 `XiguaRecovery.c` 中以 20 ms 轮询 UFS/Data 就绪并在 `kernel/security/XiguaKeystorePlatform27.cpp` (`xigua27_keystore_start_prelaunchd()`) 增加 `/sbin/launchd` 前的 GPU/Display 就绪屏障（8 s 有界超时），确保 `IOMobileFramebufferLegacy` 在 PID 1 启动前即注册完成。
   - **解决机身持续发热与热降频卡顿**：
     - `kernel/gpu/XiguaCpuFreq27.cpp`：默认启用动态 CPU/L3 DVFS（`gov=1`，消除原先全核锁死 1.67/2.71/3.19 GHz 与 L3 锁死 1804 MHz 的问题），增加 15 档 L3 动态调频、400 ms 80% 甜蜜点触摸升频、基于电池温度（`xigua27_battery_temp_centi_c`）的柔和温控封顶（`>=38.5°C` / `>=41.5°C` 提前平滑限频，避免撞上 SM8550 硬件 LMh 断崖降频）以及空闲 48 ms 自适应轮询；
     - `kernel/gpu/GpuPowerProbe.cpp`：GPU DCVS 默认下限由 `550 MHz (bw=2)` 降至 `220 MHz (bw=1)`，触摸/唤醒升频改为高效 `550 MHz (bw=2)` / `500 ms`（负载 `>60%` 仍瞬时上探 `680 MHz / bw=4`），空闲轮询退避至 `40 ms`；

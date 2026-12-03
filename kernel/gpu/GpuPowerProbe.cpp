@@ -664,7 +664,8 @@ void zapRow() {
     setRow(2, row);
 }
 void zapEnd() {
-    IOSleep(2000);
+    /* Do not stall GPU/Display publication for 2 s after CP_SET_SECURE_MODE 0;
+     * IOMobileFramebufferLegacy must register before backboardd queries displays. */
     native_gpu_zap_free[1] = &vm_page_free_count ? vm_page_free_count : 0;
     zapRow();
 }
@@ -827,7 +828,8 @@ void irqAndTimer() {
         gPreemptCall = thread_call_allocate_with_options(finishPreemption, nullptr,
             THREAD_CALL_PRIORITY_HIGH, THREAD_CALL_OPTIONS_ONCE);
     const int bound=xigua_cpu_bind_efficiency();
-    IOSleep(1); // thread_bind takes effect at a scheduling boundary.
+    if ((__builtin_arm_rsr64("MPIDR_EL1") & UINT64_C(0xff00ffffff)) != 0)
+        IOSleep(1); // thread_bind takes effect at a scheduling boundary.
     const uint64_t irqAffinity=__builtin_arm_rsr64("MPIDR_EL1") & UINT64_C(0xff00ffffff);
     IOLog("XIGUA GPU IRQ OWNER: bind=%d affinity=%llx\n",bound,irqAffinity);
     if(bound || irqAffinity!=0) {q[0]=uint32_t(kIOReturnNotReady);setRow(3,"I boot CPU bind failed");return;}

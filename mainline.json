@@ -1,7 +1,7 @@
 {
-  "selected_at": "2026-12-03T12:15:00Z",
+  "selected_at": "2026-12-03T13:35:00Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal mainline (strict-prelinked thermal/DVFS + Files root-union VFS + ColorOS 17 LUN4 GPT + ADSP charger GLINK/battery + local AKS-derived IOAESAccelerator + non-MNT_CPROTECT compat kernel daeb68b4 (unlimited uptime via xigua27-recovery-seconds=0), UniXNU/NativeMetal 2077 @ d339595 + iOS 27 arm64e adaptations + <=64KiB linear texture & MTLEvent slab sub-allocation + texture BO pool recycling + f16 derivative f32 promotion + backboardd RT executors + Dual-Ring GPU priority separation + cross-process AIR-v5 cache + NMV2LinearTextureLayout + Mac family guards, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
+  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal mainline (strict-prelinked thermal/DVFS + Files root-union VFS + ColorOS 17 LUN4 GPT + ADSP charger GLINK/battery + local AKS-derived IOAESAccelerator + non-MNT_CPROTECT compat + unlimited uptime via xigua27-recovery-seconds=0 + pre-launchd GPU/Display readiness barrier kernel fbc68250, UniXNU/NativeMetal 2077 @ d339595 + iOS 27 arm64e adaptations + <=64KiB linear texture & MTLEvent slab sub-allocation + texture BO pool recycling + f16 derivative f32 promotion + backboardd RT executors + Dual-Ring GPU priority separation + cross-process AIR-v5 cache + NMV2LinearTextureLayout + Mac family guards, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,20 +10,20 @@
   },
   "artifacts": {
     "boot_image": {
-      "sha256": "cddf5cb5c1099861ab524377acaf452e33cec03a6973bfc83b39de524e533afa",
+      "sha256": "2daceed5bea4f2ba7784ee150e252f1184e7460feac35d689769a7b8a577ab85",
       "bytes": 76861440
     },
     "prelinked_kernel": {
-      "sha256": "daeb68b4120917fc90e68fa12845a2f7e0ed13ac50d7ef27056d63c302674f7b",
+      "sha256": "fbc68250a6bf23a032466fa85e364f99ac8837c7e5027561a49caf4a4009db61",
       "bytes": 116129792
     },
     "native_kernel": {
-      "sha256": "d46b166f61337c8349e226daa81956ab557727fca4f4fd21990addbd25bc2732",
-      "bytes": 42635104
+      "sha256": "a54f83949425257124a91bf2493e01d8dec46d88cfbe42e1238b234082eeff86",
+      "bytes": 42635344
     },
     "packed_kernel": {
-      "sha256": "cc39519da6a033f00cdf5a11e4c9da9d8636f07f2baf1845b11603648ebd5f4d",
-      "bytes": 57268544
+      "sha256": "d1a69e653a9aa71c9e1a04dc37bbf225d7f3c3b4f66378518e0a8b3c7dd3f7bb",
+      "bytes": 57272640
     }
   },
   "gpu_sources": {

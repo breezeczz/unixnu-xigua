@@ -294,7 +294,7 @@ xigua27_recovery_worker(void *context, wait_result_t result)
     const bool infinite = (xigua27_run_seconds == 0);
     uint64_t deadline;
     if (infinite) {
-        clock_interval_to_deadline(365u * 86400u, NSEC_PER_SEC, &deadline);
+        deadline = UINT64_C(0x7fffffffffffffff);
     } else {
         clock_interval_to_deadline(xigua27_run_seconds, NSEC_PER_SEC, &deadline);
     }
@@ -322,7 +322,7 @@ xigua27_recovery_worker(void *context, wait_result_t result)
     extern void xigua27_audio_service_prepare_quiesce(void);
     uint64_t audio_close_window;
     clock_interval_to_absolutetime_interval(12, NSEC_PER_SEC, &audio_close_window);
-    const uint64_t audio_close_at = deadline - audio_close_window;
+    const uint64_t audio_close_at = infinite ? UINT64_C(0x7fffffffffffffff) : (deadline - audio_close_window);
     bool audio_closing = false;
     bool audio_requested = false;
     bool charger_requested = false;
@@ -517,8 +517,39 @@ xigua27_recovery_worker(void *context, wait_result_t result)
 #endif
         uint64_t next;
         clock_interval_to_deadline(2, NSEC_PER_SEC, &next);
-        (void)assert_wait_deadline(&ticks, THREAD_UNINT, next);
-        thread_block(THREAD_CONTINUE_NULL);
+        for (;;) {
+            /* Start GPU/Display/Touch/BT/Battery as soon as UFS ROM + APFS Data
+             * become ready instead of waiting up to 2s for the next WDT tick, so
+             * IOMobileFramebufferLegacy registers well before backboardd queries
+             * iomfb_populate_all_display_infos(). */
+            if (!runtime_started
+#ifdef XIGUA27_UFS_ROM_ROOT
+                && (!rom_root || x27_ufs_rom_ready())
+#endif
+#ifdef XIGUA27_UFS_ROM_WRITE
+                && (!persistent_data || xigua27_ufs_rom_data_ready())
+#endif
+            ) {
+                runtime_started = true;
+                xigua27_bluetooth_start();
+                xigua27_battery_start();
+#ifdef XIGUA27_GPU_RUNTIME
+                xigua27_gpu_start_async();
+#endif
+#ifdef XIGUA27_TOUCH_RUNTIME
+                xigua27_touch_start_async();
+#endif
+            }
+            if (mach_absolute_time() >= next) break;
+            uint64_t wake = next;
+            if (!runtime_started) {
+                uint64_t slice;
+                clock_interval_to_deadline(20, NSEC_PER_MSEC, &slice);
+                if (slice < wake) wake = slice;
+            }
+            (void)assert_wait_deadline(&ticks, THREAD_UNINT, wake);
+            thread_block(THREAD_CONTINUE_NULL);
+        }
         ++ticks;
         const bool frame_enabled = xigua27_frame_report_enabled == 1;
 #ifdef XIGUA27_UFS_ROM_WRITE
