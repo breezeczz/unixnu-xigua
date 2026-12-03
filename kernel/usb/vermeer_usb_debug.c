@@ -361,9 +361,32 @@ static void event(uint32_t e)
 #include "XiguaUsbPanic.inc"
 static void usb_thread(void *arg __unused,wait_result_t result __unused)
 {
+    unsigned idle_ticks = 0;
     while (!u.failed && !__atomic_load_n(&system_inshutdown,__ATOMIC_ACQUIRE)) {
+        const uint32_t prev_events = u.events;
+        const uint64_t prev_tx = u.tx_bytes;
+        const uint64_t prev_rx = u.rx_bytes;
+        const bool was_tx = u.busy[3];
         if (!xigua_usb_poll_once()) break;
-        uint64_t deadline;clock_interval_to_deadline(1,NSEC_PER_MSEC,&deadline);
+        const bool active = (u.events != prev_events) || (u.tx_bytes != prev_tx) ||
+            (u.rx_bytes != prev_rx) || u.busy[3] || was_tx;
+        if (active) {
+            idle_ticks = 0;
+        } else if (idle_ticks < 6000) {
+            ++idle_ticks;
+        }
+        unsigned sleep_ms = 1;
+        if (!active) {
+            if (u.configured && u.dtr && idle_ticks >= 100) {
+                sleep_ms = 8;
+            } else if (u.configured && !u.dtr && idle_ticks >= 200) {
+                sleep_ms = 20;
+            } else if (!u.configured && idle_ticks >= 5000) {
+                /* Only back off unconfigured polling after 5s so USB HS enumeration never misses a setup window. */
+                sleep_ms = 20;
+            }
+        }
+        uint64_t deadline;clock_interval_to_deadline(sleep_ms,NSEC_PER_MSEC,&deadline);
         (void)assert_wait_deadline(&u.sleep_channel,THREAD_UNINT,deadline);
         thread_block(THREAD_CONTINUE_NULL);
     }

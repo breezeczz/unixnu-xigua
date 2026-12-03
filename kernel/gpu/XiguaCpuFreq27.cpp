@@ -27,6 +27,7 @@ void recount_processor_usage(void *pr_recount, void *usage, uint64_t *idle);
 
 extern volatile uint32_t native_adreno_method_stats[20][4] __attribute__((weak_import));
 extern volatile uint64_t xigua27_hid_accepted_reports __attribute__((weak_import));
+extern volatile int32_t xigua27_battery_temp_centi_c __attribute__((weak_import));
 
 volatile uint32_t xigua27_cpufreq_stage;
 // Per domain over last 10 s: level changes, mean MHz, mean busy % of busiest CPU
@@ -92,12 +93,16 @@ struct DomainState {
 IOMemoryMap *gEpssMap;
 DomainState gDomain[3];
 uintptr_t gL3Va;
+unsigned gL3Count;
+uint8_t gL3Index[kLutEntries];
+uint32_t gL3KHz[kLutEntries];
+unsigned gL3Cur;
 uint32_t gCapKHz;
 uint32_t gFloorKHz;
-unsigned gBoostMs = 1000;
-unsigned gFrameMs = 300;
-unsigned gFramePct = 60;
-bool gDynamicGov = false;
+unsigned gBoostMs = 400;
+unsigned gFrameMs = 200;
+unsigned gFramePct = 50;
+bool gDynamicGov = true;
 
 uint32_t rd32(uintptr_t base, uint32_t reg)
 {
@@ -214,33 +219,64 @@ void setDomainLevel(unsigned d, unsigned at)
     dom.votedKHz = dom.khz[at];
 }
 
-void voteL3Max()
+void initL3Levels()
 {
+    gL3Count = 0;
     if (!gL3Va || !(rd32(gL3Va, kRegEnable) & 1u)) return;
-    int best = -1;
-    uint32_t bestKHz = 0, prev = 0;
+    uint32_t prev = 0;
     for (unsigned i = 0; i < kLutEntries; ++i) {
         const uint32_t r = rd32(gL3Va, kRegFreqLut + i * 4u);
         const uint32_t k = lutKHz(r);
         if (i > 0 && k == prev) break;
+        if (!k || (i > 0 && k <= prev)) break;
         prev = k;
         if (gCapKHz && k > gCapKHz) continue;
-        if (k >= bestKHz) { best = int(i); bestKHz = k; }
+        gL3Index[gL3Count] = static_cast<uint8_t>(i);
+        gL3KHz[gL3Count] = k;
+        ++gL3Count;
     }
-    if (best >= 0) {
-        wr32(gL3Va, kRegL3Vote, uint32_t(best));
-        xigua27_cpufreq_l3_mhz = bestKHz / 1000u;
+    if (gL3Count > 0) {
+        gL3Cur = gL3Count - 1;
+        wr32(gL3Va, kRegL3Vote, uint32_t(gL3Index[gL3Cur]));
+        xigua27_cpufreq_l3_mhz = gL3KHz[gL3Cur] / 1000u;
     }
+}
+
+void setL3Level(unsigned at)
+{
+    if (!gL3Va || !gL3Count) return;
+    if (at >= gL3Count) at = gL3Count - 1;
+    if (at == gL3Cur) return;
+    gL3Cur = at;
+    wr32(gL3Va, kRegL3Vote, uint32_t(gL3Index[at]));
+    xigua27_cpufreq_l3_mhz = gL3KHz[at] / 1000u;
+}
+
+uint32_t thermalCapKHzForDomain(unsigned d, int32_t tempCentiC)
+{
+    // Battery temperature soft thermal envelope: prevents SM8550 from cooking into
+    // hardware LMh emergency throttle cliff while preserving responsive 120 Hz UI.
+    if (tempCentiC >= 4150) {
+        if (d == 0) return 1300000u;
+        if (d == 1) return 1800000u;
+        return 2000000u;
+    }
+    if (tempCentiC >= 3850) {
+        if (d == 1) return 2250000u;
+        if (d == 2) return 2550000u;
+    }
+    return 0u;
 }
 
 void governorThread(void *, wait_result_t)
 {
-    voteL3Max();
+    initL3Levels();
     uint64_t lastIdle[8] = {};
     uint64_t lastT = mach_absolute_time();
     for (unsigned c = 0; c < 8; ++c) lastIdle[c] = cpuIdleMach(int(c));
 
     unsigned cur[3] = {}, down[3] = {}, quiet[3] = {};
+    unsigned l3Down = 0;
     uint64_t boostAbs = 0, boostEnd = 0;
     nanoseconds_to_absolutetime(uint64_t(gBoostMs) * 1000000ull, &boostAbs);
     uint64_t touches = &xigua27_hid_accepted_reports ?
@@ -251,13 +287,14 @@ void governorThread(void *, wait_result_t)
     uint32_t submits = &native_adreno_method_stats ? native_adreno_method_stats[5][0] : 0;
     uint32_t recent = 0;
 
-    uint64_t winNs = 0, khzNs[3] = {}, busyNs[3] = {}, cpuBusyNs[8] = {};
+    uint64_t winNs = 0, khzNs[3] = {}, hwKhzNs[3] = {}, busyNs[3] = {}, cpuBusyNs[8] = {};
     uint32_t changes[3] = {};
     bool announced = false;
+    bool prevIdle = false;
     unsigned reports = 0;
 
     for (;;) {
-        IOSleep(16);
+        IOSleep(prevIdle ? 48 : 16);
         const uint64_t t = mach_absolute_time();
         const uint64_t dt = t - lastT;
         lastT = t;
@@ -300,7 +337,11 @@ void governorThread(void *, wait_result_t)
         winNs += ns;
         for (unsigned c = 0; c < 8; ++c) cpuBusyNs[c] += (cpuBusy[c] * ns) / 10ull;
 
+        const int32_t batTemp = &xigua27_battery_temp_centi_c ?
+            __atomic_load_n(&xigua27_battery_temp_centi_c, __ATOMIC_RELAXED) : 0;
         bool allReady = true;
+        bool allAtFloor = true;
+        unsigned maxDemandPct = 0;
         for (unsigned d = 0; d < 3; ++d) {
             DomainState &dom = gDomain[d];
             if (!dom.ready) {
@@ -310,29 +351,40 @@ void governorThread(void *, wait_result_t)
                     dom.ready = true;
                 } else {
                     allReady = false;
+                    allAtFloor = false;
                     continue;
                 }
             }
-            unsigned want = dom.count - 1;
+            unsigned maxAllowed = dom.count - 1;
+            const uint32_t thermCap = thermalCapKHzForDomain(d, batTemp);
+            if (thermCap) {
+                while (maxAllowed > 0 && dom.khz[maxAllowed] > thermCap) --maxAllowed;
+            }
+            unsigned want = maxAllowed;
             if (gDynamicGov) {
-                if (busy[d] < 900) {
+                if (busy[d] < 850) {
                     const uint64_t need = uint64_t(dom.khz[cur[d]]) * busy[d] * 125ull / 100000ull;
                     want = 0;
-                    while (want + 1 < dom.count && dom.khz[want] < need) ++want;
+                    while (want + 1 <= maxAllowed && dom.khz[want] < need) ++want;
                 }
                 if (framing) {
-                    while (want + 1 < dom.count &&
-                           uint64_t(dom.khz[want]) * 100ull < uint64_t(dom.khz[dom.count - 1]) * gFramePct)
+                    while (want + 1 <= maxAllowed &&
+                           uint64_t(dom.khz[want]) * 100ull < uint64_t(dom.khz[maxAllowed]) * gFramePct)
                         ++want;
                 }
                 if (d > 0) {
                     quiet[d] = busy[d] < 100 ? quiet[d] + 1 : 0;
                     if (boost) {
-                        want = dom.count - 1;
-                    } else if (quiet[d] < 12) {
-                        while (want + 1 < dom.count && dom.khz[want] * 2u < dom.khz[dom.count - 1]) ++want;
+                        // Touch boost to 80% efficiency sweet-spot (~2.2-2.6 GHz) instead of
+                        // pinning 3.19 GHz turbo voltage on every light tap.
+                        while (want + 1 <= maxAllowed &&
+                               uint64_t(dom.khz[want]) * 100ull < uint64_t(dom.khz[maxAllowed]) * 80ull)
+                            ++want;
+                    } else if (quiet[d] < 6) {
+                        while (want + 1 <= maxAllowed && dom.khz[want] * 2u < dom.khz[maxAllowed]) ++want;
                     }
                 }
+                if (want > maxAllowed) want = maxAllowed;
             }
             if (want > cur[d]) {
                 cur[d] = want;
@@ -340,7 +392,7 @@ void governorThread(void *, wait_result_t)
                 setDomainLevel(d, want);
                 ++changes[d];
             } else if (want < cur[d]) {
-                if (++down[d] >= 4) {
+                if (++down[d] >= 3) {
                     cur[d] = want;
                     down[d] = 0;
                     setDomainLevel(d, want);
@@ -349,16 +401,46 @@ void governorThread(void *, wait_result_t)
             } else {
                 down[d] = 0;
             }
+            if (cur[d] > 0 || busy[d] >= 150) allAtFloor = false;
+            const unsigned pct = dom.khz[dom.count - 1] ?
+                unsigned(uint64_t(dom.khz[cur[d]]) * 100ull / dom.khz[dom.count - 1]) : 0;
+            if (pct > maxDemandPct) maxDemandPct = pct;
+            const uint32_t hwKHz = (rd32(dom.va, kRegDomainState) & 0xffu) * kXoKHz;
             khzNs[d] += uint64_t(dom.khz[cur[d]] / 1000u) * ns;
+            hwKhzNs[d] += uint64_t(hwKHz / 1000u) * ns;
             busyNs[d] += (busy[d] * ns) / 10ull;
         }
+        // Scale L3 dynamically with active CPU demand instead of pinning 1804 MHz forever.
+        if (gDynamicGov && gL3Count > 1) {
+            unsigned wantL3 = 0;
+            if (boost || framing || maxDemandPct >= 85) {
+                wantL3 = gL3Count - 1;
+            } else {
+                wantL3 = (maxDemandPct * (gL3Count - 1) + 50u) / 100u;
+                if (wantL3 >= gL3Count) wantL3 = gL3Count - 1;
+            }
+            if (wantL3 > gL3Cur) {
+                l3Down = 0;
+                setL3Level(wantL3);
+            } else if (wantL3 < gL3Cur) {
+                if (++l3Down >= 4) {
+                    l3Down = 0;
+                    setL3Level(wantL3);
+                }
+            } else {
+                l3Down = 0;
+            }
+        }
+        prevIdle = gDynamicGov && allReady && allAtFloor && !boost && !framing;
 
         if (allReady && !announced) {
             announced = true;
             xigua27_cpufreq_stage = 2;
-            IOLog("XIGUA27 CPUFREQ: active L3=%uMHz d0=%u..%uMHz(%u) d1=%u..%uMHz(%u) d2=%u..%uMHz(%u) "
+            IOLog("XIGUA27 CPUFREQ: active gov=%u L3=%u..%uMHz(%u) d0=%u..%uMHz(%u) d1=%u..%uMHz(%u) d2=%u..%uMHz(%u) "
                   "dom=%d,%d,%d|%d,%d,%d,%d,%d\n",
-                  xigua27_cpufreq_l3_mhz,
+                  gDynamicGov ? 1u : 0u,
+                  gL3Count ? gL3KHz[0] / 1000u : 0u,
+                  gL3Count ? gL3KHz[gL3Count - 1] / 1000u : 0u, gL3Count,
                   gDomain[0].khz[0] / 1000u, gDomain[0].khz[gDomain[0].count - 1] / 1000u, gDomain[0].count,
                   gDomain[1].khz[0] / 1000u, gDomain[1].khz[gDomain[1].count - 1] / 1000u, gDomain[1].count,
                   gDomain[2].khz[0] / 1000u, gDomain[2].khz[gDomain[2].count - 1] / 1000u, gDomain[2].count,
@@ -368,6 +450,7 @@ void governorThread(void *, wait_result_t)
 
         if (winNs >= 10000000000ull) {
             uint32_t cpuPct[8] = {};
+            uint32_t hwMHz[3] = {};
             for (unsigned c = 0; c < 8; ++c) {
                 cpuPct[c] = uint32_t(cpuBusyNs[c] / winNs);
                 cpuBusyNs[c] = 0;
@@ -376,19 +459,21 @@ void governorThread(void *, wait_result_t)
                 xigua27_cpufreq_gov[d * 3] = changes[d];
                 xigua27_cpufreq_gov[d * 3 + 1] = uint32_t(khzNs[d] / winNs);
                 xigua27_cpufreq_gov[d * 3 + 2] = uint32_t(busyNs[d] / winNs);
+                hwMHz[d] = uint32_t(hwKhzNs[d] / winNs);
                 changes[d] = 0;
                 khzNs[d] = 0;
+                hwKhzNs[d] = 0;
                 busyNs[d] = 0;
             }
             winNs = 0;
-            if (reports < 8) {
+            if (reports < 30) {
                 ++reports;
-                IOLog("XIGUA27 CPUFREQ: 10s d0=%uMHz(%u%%,%u) d1=%uMHz(%u%%,%u) d2=%uMHz(%u%%,%u) L3=%uMHz "
+                IOLog("XIGUA27 CPUFREQ: 10s d0=%u/%uMHz(%u%%,%u) d1=%u/%uMHz(%u%%,%u) d2=%u/%uMHz(%u%%,%u) L3=%uMHz temp=%d "
                       "cpus=%u,%u,%u|%u,%u,%u,%u|%u boosts=%u frame=%u/%u\n",
-                      xigua27_cpufreq_gov[1], xigua27_cpufreq_gov[2], xigua27_cpufreq_gov[0],
-                      xigua27_cpufreq_gov[4], xigua27_cpufreq_gov[5], xigua27_cpufreq_gov[3],
-                      xigua27_cpufreq_gov[7], xigua27_cpufreq_gov[8], xigua27_cpufreq_gov[6],
-                      xigua27_cpufreq_l3_mhz,
+                      xigua27_cpufreq_gov[1], hwMHz[0], xigua27_cpufreq_gov[2], xigua27_cpufreq_gov[0],
+                      xigua27_cpufreq_gov[4], hwMHz[1], xigua27_cpufreq_gov[5], xigua27_cpufreq_gov[3],
+                      xigua27_cpufreq_gov[7], hwMHz[2], xigua27_cpufreq_gov[8], xigua27_cpufreq_gov[6],
+                      xigua27_cpufreq_l3_mhz, batTemp,
                       cpuPct[0], cpuPct[1], cpuPct[2],
                       cpuPct[3], cpuPct[4], cpuPct[5], cpuPct[6], cpuPct[7],
                       xigua27_cpufreq_boosts,
@@ -409,7 +494,7 @@ extern "C" void xigua27_cpufreq_start(void)
     if (!__atomic_compare_exchange_n(&started, &zero, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         return;
 
-    unsigned capMHz = 0, minMHz = 0, boostMs = 1000, frameMs = 300, framePct = 60, dynGov = 0;
+    unsigned capMHz = 0, minMHz = 0, boostMs = 400, frameMs = 200, framePct = 50, dynGov = 1;
     PE_parse_boot_argn("x27-cpufreq-cap", &capMHz, sizeof(capMHz));
     PE_parse_boot_argn("x27-cpufreq-min", &minMHz, sizeof(minMHz));
     PE_parse_boot_argn("x27-cpufreq-boost-ms", &boostMs, sizeof(boostMs));

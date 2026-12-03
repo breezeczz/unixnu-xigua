@@ -519,7 +519,58 @@
  // Strict Phase 5 `import ro` allowlist: ONLY map imported IOSurface textures GPU read-only
  // when caller explicitly declares read/view-only usage (never Unknown=0, RenderTarget,
  // ShaderWrite, ShaderAtomic, or unfamiliar SPI bits).
-@@ -6488,6 +6735,13 @@
+@@ -1603,7 +1850,7 @@
+ static constexpr uint64_t kNMV2SmallBufSlabBytes = 256ULL * 1024ULL;
+ static constexpr uint64_t kNMV2SmallBufAlign = 256ULL;
+ static constexpr uint64_t kNMV2SmallBufMaxAllocBytes = 64ULL * 1024ULL;
+-static constexpr NSUInteger kNMV2SmallBufMaxIdleSlabs = 16u; // Max 4 MiB idle small-buffer slabs
++static constexpr NSUInteger kNMV2SmallBufMaxIdleSlabs = 32u; // Max 8 MiB idle small-buffer/texture/event slabs
+ 
+ @interface NMV2SmallBufferSlab : NSObject {
+ @public
+@@ -1702,8 +1949,9 @@
+ // 64 KiB buckets > 16 KiB, cap 128 MiB / 512 idle BOs) with dual-gate 0-trap status-page retirement
+ // and strict zero-init on buffer reuse. Eliminates <=64 KiB kernel BO_ALLOC/BO_FREE lock contention.
+ static constexpr uint64_t kNMV2OwnedPoolMinBytes = 16ULL * 1024ULL;
++static constexpr uint64_t kNMV2OwnedPoolTexMinBytes = 4ULL * 1024ULL;
+ static constexpr uint64_t kNMV2OwnedPoolBufBucketAlign = 64ULL * 1024ULL;
+-static constexpr uint64_t kNMV2OwnedPoolMaxSingleBytes = 4ULL * 1024ULL * 1024ULL;
++static constexpr uint64_t kNMV2OwnedPoolMaxSingleBytes = 16ULL * 1024ULL * 1024ULL;
+ static constexpr uint64_t kNMV2OwnedPoolMaxTotalBytes = 128ULL * 1024ULL * 1024ULL;
+ static constexpr size_t kNMV2OwnedPoolMaxCount = 512u;
+ static constexpr size_t kNMV2OwnedPoolMaxPending = 128u;
+@@ -3892,12 +4140,8 @@
+                   outEpoch:(uint64_t *)outEpoch {
+     if (outInfo) *outInfo = NmV2ResourceInfo{};
+     if (outEpoch) *outEpoch = 0ULL;
+-    // Newly allocated Metal textures must start zero-initialized (transparent black);
+-    // recycled texture BOs retain previous frame/window contents and cause ghosting trails.
+-    if (kind == NM_RES_TEXTURE_2D) {
+-        return NO;
+-    }
+-    if (!_dev || !outInfo || allocBytes < kNMV2OwnedPoolMinBytes || allocBytes > kNMV2OwnedPoolMaxSingleBytes) {
++    const uint64_t minBytes = (kind == NM_RES_TEXTURE_2D) ? kNMV2OwnedPoolTexMinBytes : kNMV2OwnedPoolMinBytes;
++    if (!_dev || !outInfo || allocBytes < minBytes || allocBytes > kNMV2OwnedPoolMaxSingleBytes) {
+         return NO;
+     }
+     if (_hasPendingOwnedBos.load(std::memory_order_acquire)) {
+@@ -3935,13 +4179,9 @@
+ }
+ 
+ - (BOOL)_tryRecycleOwnedBo:(const NMV2PooledOwnedBo &)entry {
+-    // Textures are never popped by _popOwnedBoForKind:; reject here so freed textures never occupy
+-    // buffer pool capacity or evict hot reusable buffer BOs.
+-    if (entry.kind == NM_RES_TEXTURE_2D) {
+-        return NO;
+-    }
++    const uint64_t minBytes = (entry.kind == NM_RES_TEXTURE_2D) ? kNMV2OwnedPoolTexMinBytes : kNMV2OwnedPoolMinBytes;
+     if (!_dev || entry.res.token_id == 0 || entry.epoch == 0ULL ||
+-        entry.allocBytes < kNMV2OwnedPoolMinBytes || entry.allocBytes > kNMV2OwnedPoolMaxSingleBytes) {
++        entry.allocBytes < minBytes || entry.allocBytes > kNMV2OwnedPoolMaxSingleBytes) {
+         return NO;
+     }
+     // 0-trap status-page lease check strictly OUTSIDE `_ownedBoPoolLock`!
+@@ -6488,6 +6728,13 @@
                  fprintf(stderr,
                          "[NativeAdrenoMetalV2] protocol resolver declined object/pointer -[%s %s] (enc=%s)\n",
                          class_getName(cls), sname, enc);
@@ -533,7 +584,20 @@
                  return NO;
              }
              stub = (IMP)nm_v2_iogpu_zero_stub;
-@@ -7055,6 +7309,7 @@
+@@ -6597,8 +6844,11 @@
+     NMV2BackendBox *_backendBox;
+     NmV2ResourceInfo _res;
+     NmV2ResourceInfo _rootRes; // Non-zero only when _res is a sub-view of an owned root IOSurface BO
+-    uint64_t _ownedPoolEpoch;    // nm04a Pillar 3: non-zero when eligible for 64K..2M owned BO pool
++    uint64_t _ownedPoolEpoch;    // nm04a Pillar 3: non-zero when eligible for owned BO pool
+     uint64_t _ownedPoolAllocBytes;
++    NMV2SmallBufferSlab *_smallSlab; // Sub-allocated <=64 KiB linear texture slice (zero kernel BO_ALLOC)
++    uint64_t _smallSliceOffset;
++    uint64_t _smallSliceAllocSize;
+     NMV2IoSurfaceRoot *_iosurfaceRoot; // Live refcounted direct IOSurface root BO holder
+     NMV2IoSurfaceShadowRoot *_iosurfaceShadowRoot; // #510: non-nil when plane 0 is 64B-pitched shadow BO
+     NMV2IoSurfaceShadowRoot *_plane1ShadowRoot;    // #510: non-nil when bi-planar plane 1 is shadow BO
+@@ -7055,6 +7305,7 @@
      NSData *_metallibData;
      id _appleLibrary;
      NSMutableDictionary<NSString *, NMV2Function *> *_functions;
@@ -541,7 +605,17 @@
      BOOL _shaderValidationEnabled;
      NSString *_overrideTriple;
      // From the MTLCompileOptions a source library was compiled with.
-@@ -7874,8 +8129,12 @@
+@@ -7326,6 +7577,9 @@
+     NSCondition *_cond;
+     uint64_t _signaledValue;
+     NmV2ResourceInfo _eventRes;
++    NMV2SmallBufferSlab *_smallSlab;
++    uint64_t _smallSliceOffset;
++    uint64_t _smallSliceAllocSize;
+     BOOL _enableBarrier;
+ }
+ @property(copy, nullable) NSString *label;
+@@ -7874,8 +8128,12 @@
                                                                error:(NSError **)error;
  @end
  
@@ -555,7 +629,38 @@
  - (instancetype)initWithAcceleratorPort:(io_service_t)port;
  @end
  
-@@ -10846,7 +11105,10 @@
+@@ -10016,7 +10274,29 @@
+             nm_v2_resource_destroy(dev, _plane1Res.token_id, _plane1Res.token_generation,
+                                    _plane1Res.token_kind, _plane1Res.token_flags);
+         }
+-        if (_res.token_id != 0) {
++        if (_smallSlab) {
++            const NmV2ResourceInfo savedRes = _res;
++            uint32_t sliceDestroyStatus = NM_V2_DESTROY_FREED;
++            if (_res.token_id != 0) {
++                (void)nm_v2_resource_destroy_ex(dev, _res.token_id, _res.token_generation,
++                                                _res.token_kind, _res.token_flags, &sliceDestroyStatus);
++                _res.token_id = 0;
++            }
++            NMV2DeviceState *slabSt = nm_v2_state(_device);
++            if (slabSt) {
++                if (sliceDestroyStatus == NM_V2_DESTROY_FREED) {
++                    [slabSt _returnSmallBufferSliceToSlab:_smallSlab
++                                                   offset:_smallSliceOffset
++                                                     size:_smallSliceAllocSize];
++                } else {
++                    [slabSt _deferSmallBufferSliceRetireSlab:_smallSlab
++                                                         res:savedRes
++                                                      offset:_smallSliceOffset
++                                                        size:_smallSliceAllocSize];
++                }
++            }
++            _smallSlab = nil;
++        } else if (_res.token_id != 0) {
+             BOOL recycled = NO;
+             if (_ownedPoolAllocBytes > 0ULL && _ownedPoolEpoch != 0ULL &&
+                 !_heap && !_iosurface && !_parentBuffer && !_parentTexture &&
+@@ -10846,7 +11126,10 @@
          if (outBoundOffset) *outBoundOffset = offset;
          return nm_a740_pack_ubo_descriptor(va, sz, outSlotDwords);
      }
@@ -567,7 +672,7 @@
          return NM_EMIT_ERR_INVALID_ALIGNMENT;
      }
      // Bound single UBO staging size to A740 max UBO (64 KiB * 16 = 1 MiB, or cap at 256 KiB).
-@@ -10857,7 +11119,7 @@
+@@ -10857,7 +11140,7 @@
          nm_v2_cb_has_write_to_buffer_in_current_batch(st, cmdBuf, buf, offset, (uint64_t)copyBytes);
      const BOOL writtenInSameCB =
          writtenInCurrentBatch || nm_v2_cb_has_write_to_buffer(st, cmdBuf, buf, offset, (uint64_t)copyBytes);
@@ -576,7 +681,7 @@
      // #510 F9: Any IOSurface or `bytesNoCopy` host-import buffer (`_physRange.byteExtent > 0`) can
      // alias another live import token with `GpuDirty` state; route unaligned UBOs through submit-time
      // alias-aware staging (Path 1 GPU blit or Path 2 `NMV2DeferredUboCopy`) instead of encode-time read!
-@@ -11032,8 +11294,46 @@
+@@ -11032,8 +11315,46 @@
              if (outBoundOffset) *outBoundOffset = 0ULL;
              return nm_a740_pack_ubo_descriptor(deferredStage->_res.gpu_va, (uint64_t)copyBytes, outSlotDwords);
          }
@@ -625,7 +730,7 @@
          return NM_EMIT_ERR_INVALID_ALIGNMENT;
      }
      // #510 P5-11: All aliasable (`_physRange.byteExtent > 0`) buffers already took the deferred
-@@ -12776,7 +13076,7 @@
+@@ -12776,7 +13097,7 @@
  - (MTLLibraryType)type { return _libraryType; }
  - (NSString *)installName { return _installName; }
  - (NSArray<NSString *> *)functionNames { return _functions.allKeys ?: @[]; }
@@ -634,7 +739,38 @@
  - (NSData *)bitcodeData { return _metallibData; }
  - (BOOL)shaderValidationEnabled { return _shaderValidationEnabled; }
  - (void)setShaderValidationEnabled:(BOOL)enabled { _shaderValidationEnabled = enabled; }
-@@ -13790,6 +14090,8 @@
+@@ -13499,7 +13820,29 @@
+ }
+ - (void)dealloc {
+     NmV2Device *dev = nm_v2_dev_ptr(_device, _backendBox);
+-    if (dev && _eventRes.token_id != 0) {
++    if (_smallSlab) {
++        const NmV2ResourceInfo savedRes = _eventRes;
++        uint32_t sliceDestroyStatus = NM_V2_DESTROY_FREED;
++        if (dev && _eventRes.token_id != 0) {
++            (void)nm_v2_resource_destroy_ex(dev, _eventRes.token_id, _eventRes.token_generation,
++                                            _eventRes.token_kind, _eventRes.token_flags, &sliceDestroyStatus);
++            _eventRes.token_id = 0;
++        }
++        NMV2DeviceState *slabSt = nm_v2_state(_device);
++        if (slabSt) {
++            if (sliceDestroyStatus == NM_V2_DESTROY_FREED) {
++                [slabSt _returnSmallBufferSliceToSlab:_smallSlab
++                                               offset:_smallSliceOffset
++                                                 size:_smallSliceAllocSize];
++            } else {
++                [slabSt _deferSmallBufferSliceRetireSlab:_smallSlab
++                                                     res:savedRes
++                                                  offset:_smallSliceOffset
++                                                    size:_smallSliceAllocSize];
++            }
++        }
++        _smallSlab = nil;
++    } else if (dev && _eventRes.token_id != 0) {
+         nm_v2_resource_destroy(dev, _eventRes.token_id, _eventRes.token_generation,
+                                _eventRes.token_kind, _eventRes.token_flags);
+     }
+@@ -13790,6 +14133,8 @@
      self = [super init];
      if (!self) return nil;
      _maxCommandBufferCount = 64;
@@ -643,7 +779,7 @@
      _executionEnabled = YES;
      _queueCond = [[NSCondition alloc] init];
      _enqueuedOrder = [[NSMutableArray alloc] init];
-@@ -17408,7 +17710,7 @@
+@@ -17408,7 +17753,7 @@
  - (void)useResidencySets:(const id<MTLResidencySet> __nonnull [__nonnull])residencySets count:(NSUInteger)count {
      if (_cmdBuf) [_cmdBuf useResidencySets:residencySets count:count];
  }
@@ -652,7 +788,7 @@
      // Pass D1/D2 P1 + #510 P1 #5 / P2 #17: Emit barrier even when _hasGpuCommands == NO to sync prior CBs,
      // and seal any pending shadow write for `resource` (checking BOTH plane 0 and plane 1!) so CPU access sees published data.
      if (_cmdBuf && _cmdBuf->_batch) {
-@@ -17456,19 +17758,23 @@
+@@ -17456,19 +17801,23 @@
          }
      }
  }
@@ -679,7 +815,7 @@
  }
  - (void)optimizeContentsForTexture:(id<MTLTexture>)texture readAccessPattern:(NSInteger)pattern readAccessor:(NSInteger)accessor {
      (void)texture; (void)pattern; (void)accessor;
-@@ -20797,11 +21103,12 @@
+@@ -20797,11 +21146,12 @@
  - (void)setStencilStoreActionOptions:(MTLStoreActionOptions)storeActionOptions { (void)storeActionOptions; }
  - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {
      if (!_ended && _cmdBuf && _cmdBuf->_batch) {
@@ -694,7 +830,7 @@
              (after == MTLRenderStageFragment) &&
              (before == MTLRenderStageFragment);
          const int32_t rc = nm_v2_batch_barrier(_cmdBuf->_batch, fbFetchOnly ? 2u : 1u, 1u);
-@@ -20819,11 +21126,15 @@
+@@ -20819,11 +21169,15 @@
      (void)resources; (void)count;
      [self memoryBarrierWithScope:MTLBarrierScopeBuffers afterStages:after beforeStages:before];
  }
@@ -712,7 +848,7 @@
  - (void)useResourceGroup:(id)group usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages {
      if (![group isKindOfClass:[NMV2ResourceGroup class]]) return;
      NMV2ResourceGroup *rg = (NMV2ResourceGroup *)group;
-@@ -21794,8 +22105,11 @@
+@@ -21794,8 +22148,11 @@
                              : nm_a740_pack_buffer_descriptor(va, sz, slotPtr(NM_A740_SLOT_BUFFER_BASE + slot)));
                      if (pst != NM_EMIT_OK) {
                          [self _recordError:NM_V2_ERR_INVALID_ARG
@@ -726,7 +862,7 @@
                          return NO;
                      }
                      if (hasChosenRes) {
-@@ -23227,7 +23541,7 @@
+@@ -23227,7 +23584,7 @@
      [self memoryBarrierWithScope:MTLBarrierScopeBuffers afterStages:after beforeStages:before];
  }
  - (void)textureBarrier {
@@ -735,7 +871,7 @@
  }
  - (void)endEncoding {
      _ended = YES;
-@@ -23326,6 +23640,189 @@
+@@ -23326,6 +23683,189 @@
  }
  @end
  
@@ -925,7 +1061,7 @@
  // ============================================================================
  // Dynamic _MTLDevice Subclass Methods (WindowServer / CoreAnimation / MPS SPIs)
  // ============================================================================
-@@ -23421,7 +23918,17 @@
+@@ -23421,7 +23961,17 @@
      return (st && st->_devInfo.chip_id == NM_ADRENO750_CHIP_ID) ? @"Adreno750" : @"Adreno740";
  }
  - (BOOL)supportsFeatureSet:(NSUInteger)featureSet {
@@ -943,7 +1079,7 @@
  }
  - (BOOL)deviceSupportsFeatureSet:(NSUInteger)featureSet {
      return [self supportsFeatureSet:featureSet];
-@@ -23758,9 +24265,30 @@
+@@ -23758,9 +24308,30 @@
  - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
  - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
      switch (gpuFamily) {
@@ -974,7 +1110,7 @@
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Wdeprecated-declarations"
          case MTLGPUFamilyMac1:
-@@ -23768,6 +24296,7 @@
+@@ -23768,6 +24339,7 @@
          case MTLGPUFamilyMac2:
          case MTLGPUFamilyMetal3:
              return YES;
@@ -982,7 +1118,7 @@
          default:
              // Honest capability reporting: do NOT claim unsupported Apple imageblock tile families.
              return NO;
-@@ -24246,6 +24775,15 @@
+@@ -24246,6 +24818,15 @@
                      (unsigned long)(desc ? desc.usage : 0),
                      detail[0] ? " detail=" : "",
                      detail);
@@ -998,7 +1134,98 @@
  }
  
  - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)desc {
-@@ -25685,6 +26223,7 @@
+@@ -24335,7 +24916,7 @@
+         NmV2ResourceInfo info{};
+         uint64_t poolEpoch = 0ULL;
+         const BOOL poolEligible =
+-            (ubwc.total_bo_bytes >= kNMV2OwnedPoolMinBytes && ubwc.total_bo_bytes <= kNMV2OwnedPoolMaxSingleBytes);
++            (ubwc.total_bo_bytes >= kNMV2OwnedPoolTexMinBytes && ubwc.total_bo_bytes <= kNMV2OwnedPoolMaxSingleBytes);
+         BOOL gotBo = NO;
+         if (poolEligible &&
+             [st _popOwnedBoForKind:NM_RES_TEXTURE_2D
+@@ -24348,6 +24929,14 @@
+                        sampleCount:(uint32_t)sampleCount
+                            outInfo:&info
+                           outEpoch:&poolEpoch]) {
++            // Zero backing pixels before resetting UBWC 4.0 flag plane to 0xFF so recycled
++            // textures start clean transparent black with zero ghosting trails.
++            if (info.cpu_ptr) {
++                const uint64_t zeroBytes = (info.size_bytes != 0ULL && info.size_bytes < ubwc.total_bo_bytes)
++                    ? info.size_bytes
++                    : ubwc.total_bo_bytes;
++                memset(info.cpu_ptr, 0, (size_t)zeroBytes);
++            }
+             // #910 invariant: Re-init UBWC 4.0 flag plane to 0xFF before reusing a pooled UBWC BO!
+             if (nm_v2_resource_reset_ubwc_flags(st->_dev, info.token_id, info.token_generation,
+                                                 info.token_kind, info.token_flags,
+@@ -24419,7 +25008,7 @@
+         NmV2ResourceInfo info{};
+         uint64_t poolEpoch = 0ULL;
+         const BOOL poolEligible = (layers == 1 &&
+-            tiled.total_bo_bytes >= kNMV2OwnedPoolMinBytes && tiled.total_bo_bytes <= kNMV2OwnedPoolMaxSingleBytes);
++            tiled.total_bo_bytes >= kNMV2OwnedPoolTexMinBytes && tiled.total_bo_bytes <= kNMV2OwnedPoolMaxSingleBytes);
+         BOOL gotBo = poolEligible && [st _popOwnedBoForKind:NM_RES_TEXTURE_2D
+                                                  allocBytes:tiled.total_bo_bytes
+                                                      layout:NM_LAYOUT_TILED_6_3
+@@ -24593,8 +25182,56 @@
+     // D1-P0.3: Allocate ALL Z-slices for 3D textures and ALL layers for MSAA arrays!
+     const uint64_t totalBytes = sliceStride * (uint64_t)zOrLayers;
+     const NSUInteger mips = desc.mipmapLevelCount ? desc.mipmapLevelCount : 1;
++    // Sub-allocate small single-slice/single-mip 2D linear textures (<= 64 KiB: glyphs, UI labels,
++    // icons, masks) from 256 KiB slabs via zero-BO views so arbitrary (w, h) dimensions eliminate
++    // per-texture kernel BO_ALLOC / BO_MAP / BO_FREE lock churn and SMMU TLB shootdowns.
++    if (!is3D && zOrLayers == 1 && mips == 1 && offset == 0 && sampleCount == 1 &&
++        totalBytes > 0ULL && totalBytes <= kNMV2SmallBufMaxAllocBytes) {
++        const uint64_t allocBytes =
++            (totalBytes + (kNMV2SmallBufAlign - 1ULL)) & ~(kNMV2SmallBufAlign - 1ULL);
++        uint64_t sliceOff = 0ULL;
++        BOOL isFresh = NO;
++        NMV2SmallBufferSlab *slab = [st _allocSmallBufferSliceBytes:allocBytes
++                                                          outOffset:&sliceOff
++                                                           outFresh:&isFresh];
++        if (slab && slab->_res.token_id != 0) {
++            NmV2ResourceInfo viewInfo{};
++            const int32_t vrc = nm_v2_resource_create_view_with_layout(
++                st->_dev, slab->_res.token_id, slab->_res.token_generation,
++                slab->_res.token_kind, slab->_res.token_flags,
++                NM_RES_TEXTURE_2D, NM_LAYOUT_LINEAR, sliceOff, totalBytes,
++                fmt, (uint32_t)desc.width, (uint32_t)desc.height, (uint32_t)bpr, &viewInfo);
++            if (vrc == NM_V2_OK && viewInfo.token_id != 0 && viewInfo.cpu_ptr) {
++                if (!isFresh) {
++                    memset(viewInfo.cpu_ptr, 0, (size_t)totalBytes);
++                    nm_v2_resource_mark_cpu_written(st->_dev, viewInfo.token_id, viewInfo.token_generation,
++                                                    viewInfo.token_kind, viewInfo.token_flags);
++                }
++                NMV2Texture *tex = [[NMV2Texture alloc] init];
++                tex->_device = (id<MTLDevice>)self;
++                tex->_backendBox = st->_backendBox;
++                tex->_res = viewInfo;
++                tex->_smallSlab = slab;
++                tex->_smallSliceOffset = sliceOff;
++                tex->_smallSliceAllocSize = allocBytes;
++                tex->_desc = [desc copy];
++                tex->_bytesPerRow = bpr;
++                tex->_bytesPerImage = (NSUInteger)sliceStride;
++                tex->_layerSizeBytes = 0u;
++                tex->_bufferOffset = 0;
++                tex->_nmPixelFormat = fmt;
++                nm_v2_init_swizzle_from_channels(desc.swizzle, tex->_swizzle);
++                return tex;
++            }
++            if (vrc == NM_V2_OK && viewInfo.token_id != 0) {
++                nm_v2_resource_destroy(st->_dev, viewInfo.token_id, viewInfo.token_generation,
++                                       viewInfo.token_kind, viewInfo.token_flags);
++            }
++            [st _returnSmallBufferSliceToSlab:slab offset:sliceOff size:allocBytes];
++        }
++    }
+     const BOOL poolEligible = (!is3D && zOrLayers == 1 && mips == 1 && offset == 0 &&
+-        totalBytes >= kNMV2OwnedPoolMinBytes && totalBytes <= kNMV2OwnedPoolMaxSingleBytes);
++        totalBytes >= kNMV2OwnedPoolTexMinBytes && totalBytes <= kNMV2OwnedPoolMaxSingleBytes);
+     NmV2ResourceInfo info{};
+     uint64_t poolEpoch = 0ULL;
+     BOOL gotBo = poolEligible && [st _popOwnedBoForKind:NM_RES_TEXTURE_2D
+@@ -25685,6 +26322,7 @@
      lib->_device = (id<MTLDevice>)self;
      lib->_metallibData = compactData;
      lib->_functions = [[NSMutableDictionary alloc] initWithCapacity:count];
@@ -1006,7 +1233,7 @@
      for (uint32_t i = 0; i < count; ++i) {
          NSString *fnName = [NSString stringWithUTF8String:funcs[i].name];
          if (!fnName || fnName.length == 0) continue;
-@@ -25698,6 +26237,9 @@
+@@ -25698,6 +26336,9 @@
              case NM_AIR_STAGE_COMPUTE:  fn->_functionType = MTLFunctionTypeKernel; break;
              default:                    fn->_functionType = MTLFunctionTypeVisible; break;
          }
@@ -1016,7 +1243,7 @@
          memcpy(fn->_bitCodeHash, funcs[i].sha256, 32);
          lib->_functions[fnName] = fn;
      }
-@@ -27950,6 +28492,9 @@
+@@ -27950,6 +28591,9 @@
      }
      return pso;
  }
@@ -1026,7 +1253,79 @@
  
  - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                             options:(MTLPipelineOption)options
-@@ -28171,6 +28716,10 @@
+@@ -28066,6 +28710,34 @@
+     NMV2DeviceState *st = nm_v2_state(self);
+     if (st && st->_dev) {
+         ev->_backendBox = st->_backendBox;
++        uint64_t sliceOff = 0ULL;
++        BOOL isFresh = NO;
++        NMV2SmallBufferSlab *slab = [st _allocSmallBufferSliceBytes:kNMV2SmallBufAlign
++                                                          outOffset:&sliceOff
++                                                           outFresh:&isFresh];
++        if (slab && slab->_res.token_id != 0) {
++            NmV2ResourceInfo viewInfo{};
++            const int32_t vrc = nm_v2_resource_create_view(
++                st->_dev, slab->_res.token_id, slab->_res.token_generation,
++                slab->_res.token_kind, slab->_res.token_flags,
++                NM_RES_BUFFER, sliceOff, kNMV2SmallBufAlign,
++                NM_FMT_NONE, (uint32_t)kNMV2SmallBufAlign, 1u, (uint32_t)kNMV2SmallBufAlign, &viewInfo);
++            if (vrc == NM_V2_OK && viewInfo.token_id != 0 && viewInfo.cpu_ptr) {
++                memset(viewInfo.cpu_ptr, 0, 64);
++                nm_v2_resource_mark_cpu_written(st->_dev, viewInfo.token_id, viewInfo.token_generation,
++                                                viewInfo.token_kind, viewInfo.token_flags);
++                ev->_eventRes = viewInfo;
++                ev->_smallSlab = slab;
++                ev->_smallSliceOffset = sliceOff;
++                ev->_smallSliceAllocSize = kNMV2SmallBufAlign;
++                return ev;
++            }
++            if (vrc == NM_V2_OK && viewInfo.token_id != 0) {
++                nm_v2_resource_destroy(st->_dev, viewInfo.token_id, viewInfo.token_generation,
++                                       viewInfo.token_kind, viewInfo.token_flags);
++            }
++            [st _returnSmallBufferSliceToSlab:slab offset:sliceOff size:kNMV2SmallBufAlign];
++        }
+         NmV2ResourceInfo info{};
+         if (nm_v2_resource_alloc(st->_dev, NM_RES_BUFFER, 4096, 4096, NM_FMT_NONE,
+                                  4096, 1, 4096, 0, &info) == NM_V2_OK) {
+@@ -28092,6 +28764,36 @@
+     NMV2DeviceState *st = nm_v2_state(self);
+     if (st && st->_dev) {
+         ev->_backendBox = st->_backendBox;
++        uint64_t sliceOff = 0ULL;
++        BOOL isFresh = NO;
++        NMV2SmallBufferSlab *slab = [st _allocSmallBufferSliceBytes:kNMV2SmallBufAlign
++                                                          outOffset:&sliceOff
++                                                           outFresh:&isFresh];
++        if (slab && slab->_res.token_id != 0) {
++            NmV2ResourceInfo viewInfo{};
++            const int32_t vrc = nm_v2_resource_create_view(
++                st->_dev, slab->_res.token_id, slab->_res.token_generation,
++                slab->_res.token_kind, slab->_res.token_flags,
++                NM_RES_BUFFER, sliceOff, kNMV2SmallBufAlign,
++                NM_FMT_NONE, (uint32_t)kNMV2SmallBufAlign, 1u, (uint32_t)kNMV2SmallBufAlign, &viewInfo);
++            if (vrc == NM_V2_OK && viewInfo.token_id != 0 && viewInfo.cpu_ptr) {
++                memset(viewInfo.cpu_ptr, 0, 64);
++                const uint64_t cur = ev.signaledValue;
++                if (cur != 0ULL) memcpy(viewInfo.cpu_ptr, &cur, sizeof(cur));
++                nm_v2_resource_mark_cpu_written(st->_dev, viewInfo.token_id, viewInfo.token_generation,
++                                                viewInfo.token_kind, viewInfo.token_flags);
++                ev->_eventRes = viewInfo;
++                ev->_smallSlab = slab;
++                ev->_smallSliceOffset = sliceOff;
++                ev->_smallSliceAllocSize = kNMV2SmallBufAlign;
++                return ev;
++            }
++            if (vrc == NM_V2_OK && viewInfo.token_id != 0) {
++                nm_v2_resource_destroy(st->_dev, viewInfo.token_id, viewInfo.token_generation,
++                                       viewInfo.token_kind, viewInfo.token_flags);
++            }
++            [st _returnSmallBufferSliceToSlab:slab offset:sliceOff size:kNMV2SmallBufAlign];
++        }
+         NmV2ResourceInfo info{};
+         if (nm_v2_resource_alloc(st->_dev, NM_RES_BUFFER, 4096, 4096, NM_FMT_NONE,
+                                  4096, 1, 4096, 0, &info) == NM_V2_OK) {
+@@ -28171,6 +28873,10 @@
  // AvatarKit / VFX), and `_MTLDeviceFeatureQueries` answers that the generic Mac2 feature profile
  // gets wrong for this driver.
  - (BOOL)depth24Stencil8PixelFormatSupported { return NO; }
@@ -1037,7 +1336,7 @@
  // sampleTimestamps:gpuTimestamp: reports nanoseconds.
  - (uint64_t)queryTimestampFrequency { return 1000000000ULL; }
  - (NSUInteger)maxArgumentBufferSamplerCount { return 2048; }
-@@ -28254,6 +28803,13 @@
+@@ -28254,6 +28960,13 @@
      (void)descriptor;
      return nil;
  }
@@ -1051,7 +1350,7 @@
  // -newSharedTextureWithDescriptor: / -newSharedTextureWithHandle: are left to _MTLDevice, which builds them on
  // -copyIOSurfaceSharedTextureProperties: and -newTextureWithDescriptor:iosurface:plane: above.
  // `_MTLDevice` answers these with nil; say so once per process.
-@@ -28491,6 +29047,7 @@
+@@ -28491,6 +29204,7 @@
  @implementation NativeAdrenoMetalDevice
  
  - (instancetype)initWithAcceleratorPort:(io_service_t)port {
@@ -1059,7 +1358,7 @@
      // Keep this IOGPUMetalDevice discovery shell alive forever because -[IOGPUMetalDevice dealloc]
      // crashes tearing down uninitialized _deviceRef state when IOGPUMetalDevice's own private
      // initializer was not run. The registered Metal device returned to callers is our separate
-@@ -28502,15 +29059,50 @@
+@@ -28502,15 +29216,50 @@
      NMV2_LOCK_RAW(sKeptShellsLock) {
          [keptShells addObject:self];
      }

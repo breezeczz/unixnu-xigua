@@ -14,6 +14,8 @@
 
 extern "C" kern_return_t thread_terminate(thread_t);
 extern "C" uint32_t system_inshutdown;
+extern "C" volatile int32_t xigua27_battery_temp_centi_c;
+volatile int32_t xigua27_battery_temp_centi_c = 0;
 #ifdef XIGUA27_CHARGER_RUNTIME
 #include "XiguaCharger27.h"
 #include "XiguaPowerCapture27.h"
@@ -123,7 +125,7 @@ void batteryWorker(void *, wait_result_t)
         const int external = xigua27_charger_poll();
         const uint64_t now = mach_absolute_time();
         if (external == lastExternal && now < nextSample) {
-            IOSleep(50);
+            IOSleep(200);
             continue;
         }
         lastExternal = external;
@@ -133,6 +135,9 @@ void batteryWorker(void *, wait_result_t)
 #endif
         Bq28z610Snapshot sample;
         const int error = xigua27_gauge_read(sample);
+        if (!error) {
+            __atomic_store_n(&xigua27_battery_temp_centi_c, sample.temperature_centi_c, __ATOMIC_RELAXED);
+        }
         bool first = false;
         if (!error && !battery) {
             battery = attachBattery();
@@ -162,7 +167,7 @@ void batteryWorker(void *, wait_result_t)
         }
         lastError = error;
 #ifdef XIGUA27_CHARGER_RUNTIME
-        IOSleep(50);
+        IOSleep(200);
 #else
         IOSleep(5000);
 #endif

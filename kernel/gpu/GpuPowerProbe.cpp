@@ -1987,7 +1987,7 @@ void gpuPerfTick(uint64_t busyTicks) {
 }
 void gpuDcvsThread(void *, wait_result_t) {
     ShengGmuIo &io = gColdDevice.io;
-    unsigned floor = bootArg("sheng-gpu-dcvs-min", 6);
+    unsigned floor = bootArg("sheng-gpu-dcvs-min", 1);
     if (floor < 1) floor = 1;
     if (floor > kGpuTop) floor = kGpuTop;
     io.write32(io.cookie, ShengGmuCore, kGmuReg(0x23b0e), 0xff000000u);
@@ -2001,19 +2001,23 @@ void gpuDcvsThread(void *, wait_result_t) {
     native_gpu_dcvs[0] = 1; native_gpu_dcvs[1] = cur;
     uint64_t lastBusy = gpuBusyTicks(), lastT = mach_absolute_time(), idleSince = lastT;
     uint64_t runNs = 0, winBusy = 0, winNs = 0, atLevel[sizeof(kGpuMHz)/sizeof(kGpuMHz[0])] = {};
-    const unsigned touchTop = bootArg("x27-gpu680", 1) ? kGpuTop : 6;
+    // Touch/wake boost targets 550 MHz (bw=2) instead of locking 680 MHz + bw=4 (ACV perfmode)
+    // for 3 s; sustained GPU load >60% still ramps instantaneously to dcvsTop (680 MHz when x27-gpu680=1).
+    const unsigned dcvsTop = bootArg("x27-gpu680", 1) ? kGpuTop : 6;
+    const unsigned touchTop = bootArg("x27-gpu-touch-opp", 6);
+    const unsigned effTouchTop = (touchTop >= 1 && touchTop <= dcvsTop) ? touchTop : (dcvsTop < 6 ? dcvsTop : 6);
     unsigned down = 0, hold = 0, dcvsReports = 0, voteFailLogs = 0;
     uint64_t boostAbs = 0, touchEnd = 0, wakeEnd = 0, wakeAbs = 0;
-    nanoseconds_to_absolutetime((uint64_t)bootArg("sheng-gpu-dcvs-boost-ms", 3000) * 1000000, &boostAbs);
-    nanoseconds_to_absolutetime(250000000ull, &wakeAbs);
+    nanoseconds_to_absolutetime((uint64_t)bootArg("sheng-gpu-dcvs-boost-ms", 500) * 1000000, &boostAbs);
+    nanoseconds_to_absolutetime(150000000ull, &wakeAbs);
     uint64_t touches = &xigua27_hid_accepted_reports ?
         __atomic_load_n(&xigua27_hid_accepted_reports,__ATOMIC_ACQUIRE) : 0;
     bool idle = false;
     const bool tracePerf=bootArg("sheng-gpu-perf",0)==1;unsigned perfTick=0;
-    IOLog("XIGUA27 GPU-DCVS: 8-OPP active floor=%u(%uMHz) top=%u(%uMHz) cur=%u\n",
-          floor, kGpuMHz[floor], kGpuTop, kGpuMHz[kGpuTop], cur);
+    IOLog("XIGUA27 GPU-DCVS: 8-OPP active floor=%u(%uMHz) touch=%u(%uMHz) top=%u(%uMHz) cur=%u\n",
+          floor, kGpuMHz[floor], effTouchTop, kGpuMHz[effTouchTop], kGpuTop, kGpuMHz[kGpuTop], cur);
     for (;;) {
-        IOSleep(8);
+        IOSleep((idle && cur == floor && !tracePerf) ? 40 : 8);
         const uint64_t busy = gpuBusyTicks(), t = mach_absolute_time();
         if(tracePerf && !(++perfTick&1))gpuPerfTick(busy);
         uint64_t ns = 0;
@@ -2031,9 +2035,11 @@ void gpuDcvsThread(void *, wait_result_t) {
         unsigned want = cur, reason = 0;
         bool rested = false;
         if (busyNs * 100 > ns * 60 || runNs >= 50000000ull) {
-            want = kGpuTop;reason = 1;
+            want = dcvsTop;reason = 1;
         } else if (gpuLevelFor(need * 11 / 10) > cur) {
-            want = gpuLevelFor(need * 11 / 10);reason = 2;
+            want = gpuLevelFor(need * 11 / 10);
+            if (want > dcvsTop) want = dcvsTop;
+            reason = 2;
         } else if (active) {
             if (cur > floor && need * 10 <= (uint64_t)kGpuMHz[cur - 1] * 8) {
                 if (++down >= 16 + hold) {want = cur - 1;reason = 3;}
@@ -2058,9 +2064,10 @@ void gpuDcvsThread(void *, wait_result_t) {
                 touchEnd = t + boostAbs;
             }
         }
-        if (t < touchEnd) {want = touchTop;reason = 5;}
-        else if (t < wakeEnd) {
-            if (want < touchTop) {want = touchTop;reason = 6;}
+        if (t < touchEnd) {
+            if (want < effTouchTop) {want = effTouchTop;reason = 5;}
+        } else if (t < wakeEnd) {
+            if (want < effTouchTop) {want = effTouchTop;reason = 6;}
         }
         if (want < floor) {want = floor;reason = 7;}
         if (want != cur) {
