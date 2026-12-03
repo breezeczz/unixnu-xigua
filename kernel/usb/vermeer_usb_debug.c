@@ -29,6 +29,7 @@ extern uint64_t vermeer_debug_dropped(void);
 void vermeer_usb_debug_start(void);
 extern unsigned xigua_usb_stage(void);
 extern int xigua_usb_log_command(const char *);
+extern void xigua27_request_clean_reboot(void);
 extern unsigned x27_usb_root_transmit(void *, unsigned);
 extern int x27_usb_root_receive(const uint8_t *, unsigned);
 extern uint32_t system_inshutdown;
@@ -278,7 +279,10 @@ static void command_line(void)
             u.events,u.tx_bytes,u.rx_bytes,vermeer_debug_total(),vermeer_debug_dropped());
     else if (!strcmp(u.command,"replay")) {
         u.cursor=0;printf("XIGUA DEBUG: replay retained RAM log\n");
-    } else if (u.command_n) printf("XIGUA DEBUG: commands help status ping replay log.usb log.wifi log.fingerprint log.power log.audio log.modem; queries only\n");
+    } else if (!strcmp(u.command,"reboot.now")) {
+        printf("XIGUA DEBUG: host requested clean reboot\n");
+        xigua27_request_clean_reboot();
+    } else if (u.command_n) printf("XIGUA DEBUG: commands help status ping replay reboot.now log.usb log.wifi log.fingerprint log.power log.audio log.modem\n");
     u.command_n=0;u.command_overflow=false;
 }
 static bool xigua_usb_panicking;

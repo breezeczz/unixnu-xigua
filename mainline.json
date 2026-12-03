@@ -1,7 +1,7 @@
 {
-  "selected_at": "2026-12-03T13:35:00Z",
+  "selected_at": "2026-12-03T14:30:35Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal mainline (strict-prelinked thermal/DVFS + Files root-union VFS + ColorOS 17 LUN4 GPT + ADSP charger GLINK/battery + local AKS-derived IOAESAccelerator + non-MNT_CPROTECT compat + unlimited uptime via xigua27-recovery-seconds=0 + pre-launchd GPU/Display readiness barrier kernel fbc68250, UniXNU/NativeMetal 2077 @ d339595 + iOS 27 arm64e adaptations + <=64KiB linear texture & MTLEvent slab sub-allocation + texture BO pool recycling + f16 derivative f32 promotion + backboardd RT executors + Dual-Ring GPU priority separation + cross-process AIR-v5 cache + NMV2LinearTextureLayout + Mac family guards, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
+  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal mainline (strict-prelinked thermal/DVFS + Files root-union VFS + ColorOS 17 LUN4 GPT + ADSP charger GLINK/battery + local AKS-derived IOAESAccelerator + non-MNT_CPROTECT compat + unlimited uptime via xigua27-recovery-seconds=0 with UINT32_MAX-safe 30-day modem runtime window + persistent UFS-Data AKS identity safeguard + USB CDC reboot.now clean reboot + pre-launchd GPU/Display readiness barrier kernel 8254bc8f, UniXNU/NativeMetal 2077 @ d339595 + iOS 27 arm64e adaptations + <=64KiB linear texture & MTLEvent slab sub-allocation + texture BO pool recycling + f16 derivative f32 promotion + backboardd RT executors + Dual-Ring GPU priority separation + cross-process AIR-v5 cache + NMV2LinearTextureLayout + Mac family guards, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,19 +10,19 @@
   },
   "artifacts": {
     "boot_image": {
-      "sha256": "2daceed5bea4f2ba7784ee150e252f1184e7460feac35d689769a7b8a577ab85",
+      "sha256": "6aa0cb21dd26c3f60a5f148aaddb50b474463112fdd9d6a78c78bb6483dd2bf1",
       "bytes": 76861440
     },
     "prelinked_kernel": {
-      "sha256": "fbc68250a6bf23a032466fa85e364f99ac8837c7e5027561a49caf4a4009db61",
+      "sha256": "8254bc8f6cb085b874d1d26454569e6fa106fd676c906fcff727031ee4f61905",
       "bytes": 116129792
     },
     "native_kernel": {
-      "sha256": "a54f83949425257124a91bf2493e01d8dec46d88cfbe42e1238b234082eeff86",
-      "bytes": 42635344
+      "sha256": "0580f1ff9e2163403e24906a255adbe8c5c40c8afe0f4969fa77537b740dd233",
+      "bytes": 42635640
     },
     "packed_kernel": {
-      "sha256": "d1a69e653a9aa71c9e1a04dc37bbf225d7f3c3b4f66378518e0a8b3c7dd3f7bb",
+      "sha256": "9d984c6a092d3389128e4a0ea6704c654793e4bf30207d58107636fdb85e6a62",
       "bytes": 57272640
     }
   },

@@ -108,6 +108,13 @@ extern unsigned xigua_mpss_foundation_snapshot(char *, unsigned);
 #endif
 
 static uint32_t xigua27_run_seconds = 600;
+static volatile uint32_t xigua27_cdc_reboot_requested = 0;
+
+void
+xigua27_request_clean_reboot(void)
+{
+    __atomic_store_n(&xigua27_cdc_reboot_requested, 1u, __ATOMIC_RELEASE);
+}
 static char xigua27_recovery_nonce[65];
 static uint64_t xigua27_boot_affinity;
 static uint32_t xigua27_trace_shutdown;
@@ -294,7 +301,12 @@ xigua27_recovery_worker(void *context, wait_result_t result)
     const bool infinite = (xigua27_run_seconds == 0);
     uint64_t deadline;
     if (infinite) {
-        deadline = UINT64_C(0x7fffffffffffffff);
+        /* Keep runtime_deadline <= UINT32_MAX ms (~49.7 days) so modem
+         * xigua_baseband_control_context_ready() (deadline_ms <= UINT32_MAX)
+         * admits native power wake without overflowing absolutetime_to_nanoseconds. */
+        uint64_t one_day = 0;
+        clock_interval_to_absolutetime_interval(86400, NSEC_PER_SEC, &one_day);
+        deadline = mach_absolute_time() + one_day * UINT64_C(30);
     } else {
         clock_interval_to_deadline(xigua27_run_seconds, NSEC_PER_SEC, &deadline);
     }
@@ -363,6 +375,16 @@ xigua27_recovery_worker(void *context, wait_result_t result)
 #endif
 #endif
     while (infinite || mach_absolute_time() < deadline) {
+        if (__atomic_load_n(&xigua27_cdc_reboot_requested, __ATOMIC_ACQUIRE)) {
+            if (!audio_closing) {
+                audio_closing = true;
+                xigua27_audio_service_prepare_quiesce();
+                IOSleep(500);
+            }
+            printf("XIGUA27 recovery: host CDC reboot requested\n");
+            xigua27_recovery_marker("host-cdc-reboot", ticks, 0);
+            break;
+        }
         if (!infinite && !audio_closing && mach_absolute_time() >= audio_close_at) {
             audio_closing = true;
             xigua27_audio_service_prepare_quiesce();

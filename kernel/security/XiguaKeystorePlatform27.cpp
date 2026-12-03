@@ -122,7 +122,7 @@ int transferIdentity(vnode_t file, vfs_context_t context, bool create)
     return error;
 }
 
-int loadOrCreateIdentity()
+int loadOrCreateIdentity(bool allowCreate)
 {
     static constexpr char path[] = "/private/var/.unixnu-aks-identity-v1";
     vfs_context_t context = vfs_context_kernel();
@@ -131,7 +131,7 @@ int loadOrCreateIdentity()
     printf("XIGUA27 AKS: opening Data identity\n");
     int error = vnode_open(path, mode | O_NONBLOCK, 0,
                            VNODE_LOOKUP_NOFOLLOW_ANY, &file, context);
-    if (error == ENOENT) {
+    if (error == ENOENT && allowCreate) {
         mode = FWRITE;
         error = vnode_open(path, mode | O_CREAT | O_EXCL | O_NONBLOCK, 0600,
                            VNODE_LOOKUP_NOFOLLOW_ANY, &file, context);
@@ -149,7 +149,7 @@ int loadOrCreateIdentity()
     error = transferIdentity(file, context, mode == FWRITE);
     int closeError = vnode_close(file, mode, context);
     // A reset can leave the exclusively created inode before its atomic write.
-    if (error == ENODATA && mode == FREAD && !closeError) {
+    if (error == ENODATA && mode == FREAD && !closeError && allowCreate) {
         mode = FWRITE;
         error = vnode_open(path, mode | O_NONBLOCK, 0,
                            VNODE_LOOKUP_NOFOLLOW_ANY, &file, context);
@@ -223,11 +223,13 @@ extern "C" int xigua27_keystore_start(void)
     int result = EPERM;
     if (!selectedMode() || !rootReady() || !selectedData()) goto done;
 #ifdef XIGUA27_KEYSTORE_UFS_ROM
-    if (persistenceSelected()) {
-        result = loadOrCreateIdentity();
+    if (xigua27_ufs_rom_data_selected()) {
+        const bool wantCreate = persistenceSelected();
+        result = loadOrCreateIdentity(wantCreate);
         if (result) {
             memset(bootIdentity, 0, sizeof(bootIdentity));
-            printf("XIGUA27 AKS: using per-boot identity after Data identity error=%d\n", result);
+            if (wantCreate || result != ENOENT)
+                printf("XIGUA27 AKS: using per-boot identity after Data identity error=%d\n", result);
         } else {
             persistentIdentity = true;
         }
