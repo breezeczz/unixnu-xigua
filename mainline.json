@@ -1,7 +1,7 @@
 {
-  "selected_at": "2026-12-05T18:30:00Z",
+  "selected_at": "2026-12-06T07:50:00Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal + Triple-Camera & PM8550 Flash/Torch mainline (upstream UniXNU f383c9fa + Adreno740 a8a41de8 16 KiB + Method 19 SubmitManifest + RO shared status page + dual-ring display fence recovery replay fix kernel 7d850c5b, UniXNU/NativeMetal 2077 @ b17c4b77 + xigua iOS 27 arm64e adaptations + air.sincos*/sinpi/cospi/tanpi/modf + Path 3 private-buffer unaligned UBO blit + iOS XPC CoreImage shader compile + NMV2LinearTextureLayout + backboardd RT/Ring-0 separation, native SM8550 Triple-Camera IMX890 1x / IMX355 0.5x / S5K3P9 Front + PM8550 Flash/Torch + ISP.mediacapture FigCapture plugin, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
+  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal + 120 Hz desktop/app-launch stutter root-cause fix + Triple-Camera & PM8550 Flash/Torch mainline (upstream UniXNU f383c9fa + Adreno740 a8a41de8 16 KiB + Method 21 SubmitManifestFlex + PreemptCntl 0->0x341 rearm eliminating hang reason=2 + sheng-gpu-preempt=1 foreground Ring-0 priority + batched VM_WIMG_WCOMB display swapchain promotion slashing dc civac 52.17->0.33 GB / 1593->82 ms + 12/8 ms CPU/GPU DVFS kernel e4d3cf72, breezeczz/NativeMetal main @ fca69623 on UniXNU/NativeMetal 2077 @ b17c4b77 with A740 1x sysmem default + small-texture/event 256 KiB slab + WC shared RT IOSurfaces, native SM8550 Triple-Camera + PM8550 Flash/Torch + ISP.mediacapture, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,28 +10,29 @@
   },
   "artifacts": {
     "boot_image": {
-      "sha256": "409721d8ec119f6096c05cf1f169ca657c28457c7813ef86d7dcd1030dbe4a3e",
+      "sha256": "caa06dd4a08c0fa21f4dd0068b68844a4fdff1ebc1ffc10657eec2643e5554de",
       "bytes": 76861440
     },
     "prelinked_kernel": {
-      "sha256": "7d850c5b9c8da168284dd08a16c7995a688275a439257aa78fbccb9a5255b1f2",
-      "bytes": 116244480
+      "sha256": "e4d3cf72110219c847de643cfa59a6c0f78ad1a41e984633a7a77fef47e8f667",
+      "bytes": 116260864
     },
     "native_kernel": {
-      "sha256": "eee769b7d284823f39c69f96bb8ff01b10348d7cf12a9b47f506707cff90724e",
-      "bytes": 42790344
+      "sha256": "80da6eb498aafa75ff2df1e7bf6e7f5c5f2e8bc7b33252dc9bc63be214c36ba6",
+      "bytes": 42808952
     },
     "packed_kernel": {
-      "sha256": "fc443e7ba4fd81f5fdf7605c3e8cae67221e1236190c473412120414d545bfd8",
-      "bytes": 57387376
+      "sha256": "07a1dffb831f6873ebcdf9573e2dabeb57a68d19426f1ba4231592ac5d531b8e",
+      "bytes": 57399632
     }
   },
   "gpu_sources": {
     "UniXNU": "f383c9fad229bee0e9b2161fd05c6eaf78bc858e",
     "Adreno740": "a8a41de8c65c903887083ad7e02ef2b69ab8cbde",
-    "NativeMetal_repo": "https://github.com/UniXNU/NativeMetal",
-    "NativeMetal_branch": "2077",
-    "NativeMetal_commit": "b17c4b77bed15a6de105e2e8712ad1bd095e19e8",
+    "NativeMetal_repo": "https://github.com/breezeczz/NativeMetal",
+    "NativeMetal_branch": "main",
+    "NativeMetal_commit": "fca696237eddff3ff205381071419d19330faa3c",
+    "NativeMetal_upstream_commit": "b17c4b77bed15a6de105e2e8712ad1bd095e19e8",
     "architecture": "route3-native-metal",
     "zero_vulkan": true,
     "zero_m2v": true
@@ -39,10 +40,10 @@
   "gpu_frontend": {
     "architecture": "route3-native-metal",
     "zero_vulkan": true,
-    "addon_sha256": "f11238f8606303185bac1d36951de275288952fb920120f067b552060a8915f1",
-    "trust_sha256": "0249f9f7c8315507b245b691d94007f8fca917844c485e1d5ddb26d819ccdb82",
+    "addon_sha256": "c34580758361ef4adf13537ac04df89e4c261f42c5c9f6182af8fac58d9cff26",
+    "trust_sha256": "58e11ff16ffb4958b736f075c83470530eaea2fc19b9033e98ef317ebbd51feb",
     "owner_cdhashes": [
-      "95798f6cd51ab624e94555d6625afda0e615b732"
+      "afc6bebeab305fc9c42d48aa46b4ed7845edd5d4"
     ],
     "file_count": 5
   },

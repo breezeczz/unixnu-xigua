@@ -4,12 +4,16 @@
 
 ## 当前主线
 
-2026-12-06 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal + 原生三摄与闪光灯**（内核 `7d850c5b`），使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。相比 2026-12-03 基线，当前主线同步了上游更新并合入了完整相机与闪光灯支持：
+2026-12-06 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal + 120 Hz 桌面/应用启动流畅度根因修复 + 原生三摄与闪光灯**（内核 `e4d3cf72`，`NativeAdrenoMetal` CDHash `afc6bebe`），使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。
 
-- **上游 `UniXNU`（`f383c9fa`）、`Adreno740`（`a8a41de8`）与 `NativeMetal`（`b17c4b77`）同步及根因修复**：
-  - **Adreno 740 KMD 同步至上游 `a8a41de8`**（启用 Method 19 `SubmitManifest`、16 KiB 只读共享状态页 `WaitFence` 加速、以及精简后的 xigua 16 KiB 适配），并修复 GPU 偶发抢占切换超时恢复（`[adreno recovery] reason=2`）后 `native_adreno_both_rings_fences` 未放行已重放 Ring 1 围栏导致显示冻结的问题；
-  - **GPU 前端全面同步至上游 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`b17c4b77`）**：构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.4 MB，5 文件只读 addon，单 CDHash `95798f6c`，**零 Vulkan / 零 `m2v` / 0 `blr` / 0 `xpaci`**，通过 529 个 24A446 运行时符号导入审计）；
-  - **合入并保留全部 xigua iOS 27 专属适配**：`any(target_os = "macos", target_os = "ios")` 后端编译门控、`air.sincos.*`/`air.sincospi.*`/`air.sinpi.*`/`air.cospi.*`/`air.tanpi.*`/`air.modf.*` 内建函数（修复 `MercuryPoster` 动态壁纸）、`MTLStorageModePrivate` 非对齐 UBO 的 RenderPass 前 `CP_MEMCPY` Path 3 路径（修复 `iconservicesagent` 全部桌面图标）、iOS `newLibraryWithSource:` 走系统 `_MTLDevice` XPC 编译（修复 `CoreImage` / 天气小组件）、`NMV2LinearTextureLayout` 与 `backboardd` 实时执行/双环优先级分离；实机截屏确认锁屏壁纸、主屏第 1/2 页全部应用图标、天气/日历小组件与液态玻璃 Dock 100% 完整渲染，全启动周期 `0` 条 GPU 渲染报错；
+- **iOS 27 桌面动画与应用启动卡顿根因修复（真机 7 轮 `--perf-bench` 实测验证）**：
+  - **彻底根除 GPU 抢占切换挂起（`[adreno recovery] hang #1 reason=2`，原引发 `1.55 s` 冻结）**：定位到 outgoing ring 在 `RPTR == WPTR` 停泊瞬间写 `CP_CONTEXT_SWITCH_CNTL = 0x341` 会让 Adreno 740 SQE 漏采 `STOP` 上升沿；在 `NativeAdrenoPreempt::rearm()` 中清零 `PreemptCntl` 并重写 `SMMU_INFO`/`RESTORE_ADDR` 后重新产生 `0 -> 0x341` 上升沿配合 `RM6_DIRECT_RENDER` + `CP_CONTEXT_SWITCH_YIELD` 轻推，实测 `412/412` 次抢占 100% 完成、`0` GPU hang、`0` 冻结；
+  - **消除前台 App Ring 1 饥饿停顿**：将 `sheng-gpu-preempt` 默认值由 `2` 调整为 `1`，使前台交互应用（`SpringBoard`/设置/照片/Safari/备忘录，`priority=1`）与 `backboardd` 共享 Ring 0 及时调度，仅后台任务（`priority=2/3`）留在 Ring 1，设置冷启动/滚动 `f>=8ms` 从 `+67` 骤降至 `+15`（`-77.6%`）；
+  - **消除 `backboardd` 52 GB 显示交换链刷缓存风暴与 Method 19 清单溢出**：新增 Method 21 `SubmitManifestFlex`（支持 160 条访问记录，`backboardd` 精确范围命中 `100%`，Submit `dc civac` 从 `59.88 GB` 降至 `1.14 GB`），并在 `NativeAdrenoVm`/`NativeAdrenoMemory` 中通过 XNU 批量 `pmap_batch_set_cache_attributes` 将 `backboardd` 纯 GPU 写显示交换链提升为 `VM_WIMG_WCOMB`（与 iPadOS 27 `sheng` 一致，卸载前恢复默认属性），将 `WorkComplete` `dc civac` 从 **`52.17 GB` 降至 `0.33 GB`（`-99.4%`）**、总刷缓存耗时从 **`1,593 ms` 降至 `82 ms`（`-94.9%`）**、单次最大 `g.lock` 停顿由 `6.15 ms` 降至 `1.14 ms`；
+  - **消除小纹理/事件 BO 锁竞争、Pre-VSC 多 tile 重放与 DVFS 响应迟滞**：在 [`breezeczz/NativeMetal`](https://github.com/breezeczz/NativeMetal)（`fca69623`）中为 `<= 64 KiB` 线性 2D 纹理与 `MTLEvent`/`MTLSharedEvent` 恢复 256 KiB slab 子分配、大尺寸共享渲染目标 IOSurface 默认启用写合并、Adreno 740 1× 非深度/非 FB-fetch 多 tile pass 默认走 SYSMEM + 3 MiB CCU（硬件 GPU 耗时 `> 8 ms` 作业降至 `480`，`mWait` 降至 `11 ms`）；同步恢复内核无锁 `BoFree`/`BoImport`、`contigKiB=16`、CPU/GPU 12/8 ms 快速升频与 `41.5/44.5/47.5°C` 柔和温控阈值（避免 USB 充电 `39°C` 提前降频）。
+- **上游 `UniXNU`（`f383c9fa`）、`Adreno740`（`a8a41de8`）与 `NativeMetal`（`b17c4b77` -> `breezeczz/NativeMetal @ fca69623`）同步**：
+  - 构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.4 MB，5 文件只读 addon，单 CDHash `afc6bebe`，**零 Vulkan / 零 `m2v` / 0 `blr` / 0 `xpaci`**，通过 529 个 24A446 运行时符号导入审计）；
+  - 完整保留 xigua iOS 27 专属适配（`MercuryPoster` 动态壁纸、`iconservicesagent` 桌面图标、`CoreImage` / 天气小组件、液态玻璃 Dock 与控制中心），实机解码帧确认全场景清晰渲染，全周期 `0` GPU 渲染报错；
 - **原生 SM8550 三摄（后置主摄/超广角 + 前置）与 PM8550 闪光灯/手电筒**：
   - 内核态 `kernel/camera/` 实现 SM8550 Titan 780 CCI / CSIPHY / CSID / VFE-RDI / CPAS / 共享 16-lease APPS SMMU 驱动与 `AppleCamera` IOService，支持后置 1x 主摄（Sony IMX890）、后置 0.5x 超广角（Sony IMX355）、前置摄像头（Samsung S5K3P9）及快速焦段/前后摄切换；
   - 集成 PM8550 SPMI Flash LED 驱动，支持拍照自动闪光灯频闪（`m=2`）与录像常亮补光/手电筒（`m=1`）；

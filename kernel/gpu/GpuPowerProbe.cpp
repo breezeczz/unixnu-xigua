@@ -177,6 +177,13 @@ extern volatile uint32_t native_adreno_import_ro_stats[4];
 extern volatile uint32_t native_adreno_pool_stats_uncached[2];
 extern volatile uint32_t native_adreno_acquire_dedup;
 extern volatile uint32_t native_adreno_syscache_stats[4];
+extern volatile uint64_t native_adreno_obs3_stats[2][26];
+extern volatile uint64_t native_adreno_cache_stats[5];
+extern volatile uint32_t native_adreno_job_time[8];
+extern volatile uint64_t native_adreno_long_jobs[8][8];
+extern volatile uint64_t native_adreno_slow_jobs[16][8];
+extern volatile uint32_t native_adreno_prio_log[32][6];
+extern volatile uint32_t native_adreno_prio_count;
 }
 
 namespace {
@@ -1824,16 +1831,17 @@ void gpuStart() {
     if (attached) {snprintf(row, sizeof row, "C4 ring attach %x", unsigned(attached)); setRow(7, row); return;}
     __atomic_store_n(&native_adreno_ring0_memptrs_fence,
                      reinterpret_cast<const volatile uint32_t *>(gGpuCpu[2]) + 1, __ATOMIC_RELEASE);
-    // The CP counter stamps around each job's buffers and the jobs' timeline are diagnostics (sheng-diag=1; the board's ring is this one,
-    // not the service's); sheng-gpu-timeline=0 or 1 overrides the stamps.
-    {unsigned timeline = 0, diag = 0; PE_parse_boot_argn("sheng-diag", &diag, sizeof diag); native_adreno_diag = diag == 1;
-     if (!PE_parse_boot_argn("sheng-gpu-timeline", &timeline, sizeof timeline))
-         timeline = diag == 1 || bootArg("sheng-gpu-trace", 0) == 1;
+    // Enable CP always-on timestamping by default (2x4 dwords/job, ~0.05 us GPU) so
+    // native_adreno_job_time/long_jobs report exact hardware GPU execution time; sheng-gpu-timeline=0 disables.
+    {unsigned timeline = 1, diag = 0; PE_parse_boot_argn("sheng-diag", &diag, sizeof diag); native_adreno_diag = diag == 1;
+     PE_parse_boot_argn("sheng-gpu-timeline", &timeline, sizeof timeline);
      gRing.setTimeline(timeline != 0); gTimelineWanted = timeline != 0;}
     gpuWr64(A740_CP_BV_RB_RPTR_ADDR, gGpuBuffers[2].iova + 8);   // rbmemptr(bv_rptr)
-    // Normal/low work uses ring 1; requested high priorities use ring 0.
-    // Boot overrides: 0 one ring, 1 only low/background on ring 1, 2 normal work too.
-    {unsigned preempt = 2; PE_parse_boot_argn("sheng-gpu-preempt", &preempt, sizeof preempt); gPreemptWanted = preempt == 1 || preempt == 2; gPreemptMode = preempt == 2 ? 2 : 1;}
+    // Mode 1: foreground interactive apps and backboardd share Ring 0 FIFO (no 20ms Ring-1
+    // aging starvation during app launches/scrolling), while low/background/utility work (p=2,3)
+    // stays isolated on Ring 1 so high-priority UI preempts it immediately.
+    // Boot overrides: 0 one ring, 1 low/background on ring 1 (default), 2 normal work too.
+    {unsigned preempt = 1; PE_parse_boot_argn("sheng-gpu-preempt", &preempt, sizeof preempt); gPreemptWanted = preempt == 1 || preempt == 2; gPreemptMode = preempt == 2 ? 2 : 1;}
     if (gPreemptWanted) {
         const IOReturn second = gRing1.attachSecondary(&rio, &cache, const_cast<uint8_t *>(gGpuCpu[9]), gGpuBuffers[9].bytes,
             gGpuBuffers[9].iova, const_cast<uint8_t *>(gGpuCpu[10]), gGpuBuffers[10].bytes, gGpuBuffers[10].iova);
@@ -2006,12 +2014,12 @@ void gpuDcvsThread(void *, wait_result_t) {
     // Touch/wake boost targets 550 MHz (bw=2) instead of locking 680 MHz + bw=4 (ACV perfmode)
     // for 3 s; sustained GPU load >60% still ramps instantaneously to dcvsTop (680 MHz when x27-gpu680=1).
     const unsigned dcvsTop = bootArg("x27-gpu680", 1) ? kGpuTop : 6;
-    const unsigned touchTop = bootArg("x27-gpu-touch-opp", 6);
-    const unsigned effTouchTop = (touchTop >= 1 && touchTop <= dcvsTop) ? touchTop : (dcvsTop < 6 ? dcvsTop : 6);
+    const unsigned touchTop = bootArg("x27-gpu-touch-opp", 7);
+    const unsigned effTouchTop = (touchTop >= 1 && touchTop <= dcvsTop) ? touchTop : (dcvsTop < 7 ? dcvsTop : 7);
     unsigned down = 0, hold = 0, dcvsReports = 0, voteFailLogs = 0;
     uint64_t boostAbs = 0, touchEnd = 0, wakeEnd = 0, wakeAbs = 0;
-    nanoseconds_to_absolutetime((uint64_t)bootArg("sheng-gpu-dcvs-boost-ms", 500) * 1000000, &boostAbs);
-    nanoseconds_to_absolutetime(150000000ull, &wakeAbs);
+    nanoseconds_to_absolutetime((uint64_t)bootArg("sheng-gpu-dcvs-boost-ms", 800) * 1000000, &boostAbs);
+    nanoseconds_to_absolutetime(350000000ull, &wakeAbs);
     uint64_t touches = &xigua27_hid_accepted_reports ?
         __atomic_load_n(&xigua27_hid_accepted_reports,__ATOMIC_ACQUIRE) : 0;
     bool idle = false;
@@ -2019,7 +2027,7 @@ void gpuDcvsThread(void *, wait_result_t) {
     IOLog("XIGUA27 GPU-DCVS: 8-OPP active floor=%u(%uMHz) touch=%u(%uMHz) top=%u(%uMHz) cur=%u\n",
           floor, kGpuMHz[floor], effTouchTop, kGpuMHz[effTouchTop], kGpuTop, kGpuMHz[kGpuTop], cur);
     for (;;) {
-        IOSleep((idle && cur == floor && !tracePerf) ? 40 : 8);
+        IOSleep((idle && cur == floor && !tracePerf) ? 10 : 8);
         const uint64_t busy = gpuBusyTicks(), t = mach_absolute_time();
         if(tracePerf && !(++perfTick&1))gpuPerfTick(busy);
         uint64_t ns = 0;
@@ -2036,7 +2044,7 @@ void gpuDcvsThread(void *, wait_result_t) {
         runNs = busyNs * 100 >= ns * 95 ? runNs + ns : 0;
         unsigned want = cur, reason = 0;
         bool rested = false;
-        if (busyNs * 100 > ns * 60 || runNs >= 50000000ull) {
+        if (busyNs * 100 > ns * 50 || runNs >= 40000000ull) {
             want = dcvsTop;reason = 1;
         } else if (gpuLevelFor(need * 11 / 10) > cur) {
             want = gpuLevelFor(need * 11 / 10);
@@ -2102,12 +2110,16 @@ void gpuDcvsThread(void *, wait_result_t) {
             native_gpu_dcvs[4] = (uint32_t)(winBusy * 100 / winNs);
             for (unsigned l = 1; l <= kGpuTop; ++l) {native_gpu_dcvs[4 + l] = (uint32_t)(atLevel[l] * 100 / winNs); atLevel[l] = 0;}
             winBusy = winNs = 0;
-            if (dcvsReports < 6) {
+            if (dcvsReports < 25) {
                 ++dcvsReports;
-                IOLog("XIGUA27 GPU-DCVS: 10s cur=%u(%uMHz) bw=%u chg=%u fail=%u busy=%u%% l6=%u%% l7=%u%% l8=%u%% touch=%u wake=%u\n",
+                uint32_t pst[26] = {};
+                const bool hasP = &native_adreno_preempt_stats && native_adreno_preempt_stats(pst);
+                IOLog("XIGUA27 GPU-DCVS: 10s cur=%u(%uMHz) bw=%u chg=%u fail=%u busy=%u%% l6=%u%% l7=%u%% l8=%u%% touch=%u wake=%u p=%u/%u/%u/%u/%u\n",
                       cur, kGpuMHz[cur], native_gpu_perf_vote[1], native_gpu_dcvs[2], native_gpu_dcvs[3],
                       native_gpu_dcvs[4], native_gpu_dcvs[10], native_gpu_dcvs[11], native_gpu_dcvs[12],
-                      native_gpu_dcvs[13], native_gpu_dcvs[14]);
+                      native_gpu_dcvs[13], native_gpu_dcvs[14],
+                      hasP ? pst[0] : 0u, hasP ? pst[1] : 0u, hasP ? pst[16] : 0u,
+                      native_adreno_preempt_nudges, native_gpu_preempt[1]);
             }
         }
     }
@@ -2183,7 +2195,7 @@ void heartbeat() {
             setRow(4, row);
             metalRows();
         }
-        if (t == 30 || t == 60 || t == 90) {
+        if (t == 30 || t == 60 || t == 90 || t == 120 || t == 150 || t == 180) {
             IOLog("XIGUA27 GPU-STATS: t=%u walk=%u/%u/%u bo=%u spans=%u liveMiB=%u contig=%u/%u freeOut=%u "
                   "mAlloc=%u(%ums) mMap=%u(%ums) mExec=%u(%ums) mWait=%u(%ums) mFree=%u(%ums)\n",
                   t, native_adreno_walk_coherent[0], native_adreno_walk_coherent[1], native_adreno_walk_coherent[2],
@@ -2191,7 +2203,8 @@ void heartbeat() {
                   native_adreno_bo_contig[0], native_adreno_bo_contig[1], native_adreno_freed_outside,
                   native_adreno_method_stats[2][0], native_adreno_method_stats[2][3] / 1000u,
                   native_adreno_method_stats[3][0], native_adreno_method_stats[3][3] / 1000u,
-                  native_adreno_method_stats[5][0], native_adreno_method_stats[5][3] / 1000u,
+                  native_adreno_method_stats[5][0] + native_adreno_method_stats[19][0],
+                  (native_adreno_method_stats[5][3] + native_adreno_method_stats[19][3]) / 1000u,
                   native_adreno_method_stats[6][0], native_adreno_method_stats[6][3] / 1000u,
                   native_adreno_method_stats[4][0], native_adreno_method_stats[4][3] / 1000u);
             IOLog("XIGUA27 GPU-BREAKDOWN: t=%u sub=%llu(%llu/%llu/%llu/%llu/%llu/%llums) "
@@ -2235,6 +2248,79 @@ void heartbeat() {
                   (unsigned long long)(native_adreno_vm_phase_us[0][4] / 1000ull),
                   native_adreno_syscache_stats[0], native_adreno_syscache_stats[1],
                   native_adreno_syscache_stats[2], native_adreno_syscache_stats[3]);
+            IOLog("XIGUA27 GPU-OBS3: t=%u all=%llu/%llu/%llu r=%llu,%llu,%llu,%llu,%llu,%llu act=%llu sc=%llu seed=%llu(%lluKiB) ws=%llu/%llu/%llu seedWs=%llu(%lluKiB)\n",
+                  t,
+                  (unsigned long long)native_adreno_obs3_stats[0][0],
+                  (unsigned long long)native_adreno_obs3_stats[0][1],
+                  (unsigned long long)native_adreno_obs3_stats[0][2],
+                  (unsigned long long)native_adreno_obs3_stats[0][3],
+                  (unsigned long long)native_adreno_obs3_stats[0][4],
+                  (unsigned long long)native_adreno_obs3_stats[0][7],
+                  (unsigned long long)native_adreno_obs3_stats[0][8],
+                  (unsigned long long)native_adreno_obs3_stats[0][9],
+                  (unsigned long long)native_adreno_obs3_stats[0][10],
+                  (unsigned long long)native_adreno_obs3_stats[0][12],
+                  (unsigned long long)native_adreno_obs3_stats[0][13],
+                  (unsigned long long)native_adreno_obs3_stats[0][24],
+                  (unsigned long long)native_adreno_obs3_stats[0][25],
+                  (unsigned long long)native_adreno_obs3_stats[1][0],
+                  (unsigned long long)native_adreno_obs3_stats[1][1],
+                  (unsigned long long)native_adreno_obs3_stats[1][2],
+                  (unsigned long long)native_adreno_obs3_stats[1][24],
+                  (unsigned long long)native_adreno_obs3_stats[1][25]);
+            {
+                uint64_t cacheNs = 0, maxPassNs = 0;
+                absolutetime_to_nanoseconds(native_adreno_cache_stats[0], &cacheNs);
+                absolutetime_to_nanoseconds(native_adreno_cache_stats[2], &maxPassNs);
+                IOLog("XIGUA27 GPU-PERF: t=%u cache=%llums(max=%lluus,n=%llu,MiB=%llu,wcPg=%llu) "
+                      "jobs=%u(st=%u,>8=%u,>16=%u,>33=%u,>100=%u,max=%uus)\n",
+                      t,
+                      (unsigned long long)(cacheNs / 1000000ull),
+                      (unsigned long long)(maxPassNs / 1000ull),
+                      (unsigned long long)native_adreno_cache_stats[3],
+                      (unsigned long long)(native_adreno_cache_stats[1] >> 20),
+                      (unsigned long long)native_adreno_cache_stats[4],
+                      native_adreno_job_time[0], native_adreno_job_time[1],
+                      native_adreno_job_time[2], native_adreno_job_time[3],
+                      native_adreno_job_time[4], native_adreno_job_time[5],
+                      native_adreno_job_time[6]);
+                if (t == 90 || t == 150 || t == 180) {
+                    for (unsigned li = 0; li < 4; ++li) {
+                        const uint64_t f0 = native_adreno_long_jobs[li][0];
+                        const uint64_t us = native_adreno_long_jobs[li][1];
+                        if (!us) continue;
+                        const uint64_t ib = native_adreno_long_jobs[li][2];
+                        const uint64_t p3 = native_adreno_long_jobs[li][3];
+                        const uint64_t s2r = native_adreno_long_jobs[li][6];
+                        IOLog("XIGUA27 GPU-LONG[%u]: t=%u f=%u r=%u pr=%u src=%u pid=%u gpu=%lluus wall=%lluus ib=%lluKiB\n",
+                              li, t, uint32_t(f0), uint32_t((f0 >> 40) & 0xfu),
+                              uint32_t((f0 >> 44) & 0xffu), uint32_t((f0 >> 52) & 0xfu),
+                              uint32_t(p3), (unsigned long long)us, (unsigned long long)s2r,
+                              (unsigned long long)(ib >> 10));
+                    }
+                    if (t == 150 || t == 180) {
+                        const uint32_t sm = native_adreno_job_time[7];
+                        const unsigned show = sm < 8u ? sm : 8u;
+                        for (unsigned si = 0; si < show; ++si) {
+                            const volatile uint64_t *r = native_adreno_slow_jobs[(sm - show + si) & 15u];
+                            const uint64_t f0 = r[0], us = r[1], ib = r[2], p3 = r[3], s2r = r[6];
+                            IOLog("XIGUA27 GPU-SLOW[%u]: t=%u f=%u r=%u pr=%u pid=%u gpu=%lluus wall=%lluus ib=%lluKiB\n",
+                                  si, t, uint32_t(f0), uint32_t((f0 >> 40) & 0xfu),
+                                  uint32_t((f0 >> 44) & 0xffu), uint32_t(p3),
+                                  (unsigned long long)us, (unsigned long long)s2r, (unsigned long long)(ib >> 10));
+                        }
+                    }
+                    if (t == 150) {
+                        const uint32_t pc = native_adreno_prio_count;
+                        const unsigned show = pc < 8u ? pc : 8u;
+                        for (unsigned pi = 0; pi < show; ++pi) {
+                            const volatile uint32_t *pr = native_adreno_prio_log[(pc - show + pi) & 31u];
+                            IOLog("XIGUA27 GPU-PRIO[%u]: pid=%u fg=%u bg=%u role=%u ms=%u n=%u\n",
+                                  pi, pr[0], pr[1], pr[2], pr[3], pr[4], pr[5]);
+                        }
+                    }
+                }
+            }
         }
         if (verboseGpu) {
             registerExecObserver();

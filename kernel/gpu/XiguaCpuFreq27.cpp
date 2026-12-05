@@ -99,9 +99,9 @@ uint32_t gL3KHz[kLutEntries];
 unsigned gL3Cur;
 uint32_t gCapKHz;
 uint32_t gFloorKHz;
-unsigned gBoostMs = 400;
-unsigned gFrameMs = 200;
-unsigned gFramePct = 50;
+unsigned gBoostMs = 750;
+unsigned gFrameMs = 250;
+unsigned gFramePct = 65;
 bool gDynamicGov = true;
 
 uint32_t rd32(uintptr_t base, uint32_t reg)
@@ -256,14 +256,19 @@ uint32_t thermalCapKHzForDomain(unsigned d, int32_t tempCentiC)
 {
     // Battery temperature soft thermal envelope: prevents SM8550 from cooking into
     // hardware LMh emergency throttle cliff while preserving responsive 120 Hz UI.
-    if (tempCentiC >= 4150) {
+    if (tempCentiC >= 4750) {
         if (d == 0) return 1300000u;
         if (d == 1) return 1800000u;
         return 2000000u;
     }
-    if (tempCentiC >= 3850) {
-        if (d == 1) return 2250000u;
-        if (d == 2) return 2550000u;
+    if (tempCentiC >= 4450) {
+        if (d == 0) return 1450000u;
+        if (d == 1) return 2050000u;
+        return 2350000u;
+    }
+    if (tempCentiC >= 4150) {
+        if (d == 1) return 2450000u;
+        if (d == 2) return 2800000u;
     }
     return 0u;
 }
@@ -284,7 +289,7 @@ void governorThread(void *, wait_result_t)
 
     uint64_t frameAbs = 0, frameEnd = 0;
     nanoseconds_to_absolutetime(uint64_t(gFrameMs) * 1000000ull, &frameAbs);
-    uint32_t submits = &native_adreno_method_stats ? native_adreno_method_stats[5][0] : 0;
+    uint32_t submits = &native_adreno_method_stats ? (native_adreno_method_stats[5][0] + native_adreno_method_stats[19][0]) : 0;
     uint32_t recent = 0;
 
     uint64_t winNs = 0, khzNs[3] = {}, hwKhzNs[3] = {}, busyNs[3] = {}, cpuBusyNs[8] = {};
@@ -294,7 +299,7 @@ void governorThread(void *, wait_result_t)
     unsigned reports = 0;
 
     for (;;) {
-        IOSleep(prevIdle ? 48 : 16);
+        IOSleep(prevIdle ? 12 : 8);
         const uint64_t t = mach_absolute_time();
         const uint64_t dt = t - lastT;
         lastT = t;
@@ -309,7 +314,7 @@ void governorThread(void *, wait_result_t)
             }
         }
         if (frameAbs && &native_adreno_method_stats) {
-            const uint32_t nowSubmits = native_adreno_method_stats[5][0];
+            const uint32_t nowSubmits = native_adreno_method_stats[5][0] + native_adreno_method_stats[19][0];
             recent = ((recent << 1) | (nowSubmits != submits ? 1u : 0u)) & 15u;
             submits = nowSubmits;
             if (__builtin_popcount(recent) >= 2) {
@@ -375,10 +380,9 @@ void governorThread(void *, wait_result_t)
                 if (d > 0) {
                     quiet[d] = busy[d] < 100 ? quiet[d] + 1 : 0;
                     if (boost) {
-                        // Touch boost to 80% efficiency sweet-spot (~2.2-2.6 GHz) instead of
-                        // pinning 3.19 GHz turbo voltage on every light tap.
+                        // Touch boost to 90% of maxAllowed for snappy 120 Hz gestures & app launches.
                         while (want + 1 <= maxAllowed &&
-                               uint64_t(dom.khz[want]) * 100ull < uint64_t(dom.khz[maxAllowed]) * 80ull)
+                               uint64_t(dom.khz[want]) * 100ull < uint64_t(dom.khz[maxAllowed]) * 90ull)
                             ++want;
                     } else if (quiet[d] < 6) {
                         while (want + 1 <= maxAllowed && dom.khz[want] * 2u < dom.khz[maxAllowed]) ++want;
@@ -494,7 +498,7 @@ extern "C" void xigua27_cpufreq_start(void)
     if (!__atomic_compare_exchange_n(&started, &zero, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         return;
 
-    unsigned capMHz = 0, minMHz = 0, boostMs = 400, frameMs = 200, framePct = 50, dynGov = 1;
+    unsigned capMHz = 0, minMHz = 0, boostMs = 750, frameMs = 250, framePct = 65, dynGov = 1;
     PE_parse_boot_argn("x27-cpufreq-cap", &capMHz, sizeof(capMHz));
     PE_parse_boot_argn("x27-cpufreq-min", &minMHz, sizeof(minMHz));
     PE_parse_boot_argn("x27-cpufreq-boost-ms", &boostMs, sizeof(boostMs));
