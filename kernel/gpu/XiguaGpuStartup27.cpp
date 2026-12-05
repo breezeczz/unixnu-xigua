@@ -19,6 +19,7 @@ extern int xigua_upstream_gpu_start(void);
 extern int xigua_gpu_zap_metadata_handoff(void);
 extern int xigua27_keystore_start(void);
 extern void xigua27_cpufreq_start(void);
+extern int xigua27_rear_camera_publish(void);
 extern IOService *native_adreno_published_service(void);
 void xigua27_gpu_start_async(void);
 void xigua27_gpu_init_complete(void);
@@ -114,6 +115,7 @@ static void worker(void *,wait_result_t)
 done:
     if(!result)display_start();
     if(!result)xigua27_cpufreq_start();
+    if(!result)(void)xigua27_rear_camera_publish();
     xigua27_gpu_startup_result=result;xigua27_gpu_startup_stage=result?0xdead:3;
     IOLog("XIGUA27 GPU: startup finished stage=%u result=0x%x init=%u\n",xigua27_gpu_startup_stage,unsigned(result),gpu_init_complete);
     thread_terminate(current_thread());thread_block(THREAD_CONTINUE_NULL);

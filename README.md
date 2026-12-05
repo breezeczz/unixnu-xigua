@@ -4,17 +4,17 @@
 
 ## 当前主线
 
-2026-12-03 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal**，使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。相比 2026-11-24 的 Route 2（Metal2Vulkan + Turnip）主线，当前主线完成了以下关键演进：
+2026-12-06 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal + 原生三摄与闪光灯**（内核 `7d850c5b`），使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。相比 2026-12-03 基线，当前主线同步了上游更新并合入了完整相机与闪光灯支持：
 
-- **GPU 前端全面切换至零 Vulkan NativeMetal（Route 3）**：
-  - 基于上游 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.2 MB，5 文件只读 addon，单 CDHash `84625c35`，**彻底移除 `libvulkan` / Turnip / `metal2vulkan` 与 `m2v` 中间层**），直接经由 `air-to-nir` + `pm4-a740` + `metal-plan` 向 Adreno 740 KMD 提交原生 PM4 命令流；
-  - 新增 `xigua_rust_arm64e.cpp` LLVM IR PAC 认证重写，通过 0 非认证 `blr`、0 `xpaci` 与 521 个 24A446 运行时导入严格审计；
-  - 补齐 iOS 27 专属适配与根源修复：iOS GPU Family（`Apple1..3`，对 `RenderBox.framework` 隔离 `Apple3`，并在 iOS 上屏蔽 `Mac1`/`Mac2`/`Metal3`）、`iOS_GPUFamily1..5` 上报、`externFunctionNames`（metallib TYPE 5）、`air.sincos.*`/`air.sinpi.*`/`air.cospi.*`/`air.tanpi.*`/`air.modf.*` 内建函数、RenderPass 前置 `CP_MEMCPY` 解决 4B/8B 偏移 UBO 打包问题；
-  - **重新启用纹理 BO 回收与 `<=64 KiB` 线性 2D 纹理/`MTLEvent` slab 零内核 BO 子分配**：移除 `NativeAdrenoMetalV2` 中对 `NM_RES_TEXTURE_2D` 对象池的硬禁用开关（补齐 UBWC 4.0 回收前像素清零 + flag 复位），并将 `<=64 KiB` 线性 2D 纹理及 `MTLEvent`/`MTLSharedEvent` 接入 256 KiB slab 视图子分配（双门控退休），降低内核态 `BO_ALLOC`/`BO_FREE` 与 SMMU TLB 刷屏开销；
-  - **修复 Safari 闪退与 `ImageIO` `ASTCTwiddler` 纹理布局解码**：实现完整线性压缩纹理布局对象 `NMV2LinearTextureLayout`（`MTLTextureLayout`，覆盖 ASTC / ETC2 / EAC / BC1–BC7 块格式、`size`/`alignment`/`copyGranularity` 与双向线存拷贝）及 `-[MTLDevice newTextureLayoutWithDescriptor:isHeapOrBufferBacked:]`、`supportsExtendedXR10Formats`/`supportsExtendedYUVFormats`，并在 iOS 上隔离 `Mac1`/`Mac2`/`Metal3`，彻底消除 Safari 标签页缩略图/网页图片解码闪退及 `SpringBoard` `ASTC watermark ERROR` / `decodeRGBXFromTwiddled` 报错；
-  - **修复 FP16 导数壁纸噪点**：Adreno A740 `cat5 dsx/dsy` 硬件不支持 16-bit FP16 导数，在 `air_to_nir.cpp` 将 `air.dfdx.f16`/`air.dfdy.f16`/`air.fwidth.f16` 提升至 `f32` 计算（`cov.f16f32` → `dsx/dsy (f32)` → `cov.f32f16`）并升级 `NM_AIR_CACHE_FORMAT_VERSION` 至 `v5`，彻底消除 `MercuryPosterExtension`（`celosia::fragmentShader`）壁纸高频噪点；
-  - **消除应用冷启动/打开“设置”卡顿**：为 `backboardd` 开启实时执行线程、严格分离 GPU 双环优先级（合成器独占 Ring 0，普通应用默认 Normal/Low 落入 Ring 1），并开放 `/var/mobile/Library/Caches/com.apple.backboardd/air-v3`（`0755`）跨进程共享 AIR→IR3 磁盘缓存；实机滑动“设置”与 Safari 期间 76.8%–86% 帧命中 120 Hz（`<=8.5 ms`），`fence_ge_8ms` 增量为 `0`；
-  - 实机连续多轮全应用验证（Safari 联网网页与滑动、无边记 + PencilKit 手写笔迹、音乐、股市、时钟、今日视图、App 切换器缩略图、地图 3D 地球、App Store、照片、天气、备忘录、设置、日历、控制中心 Liquid Glass 高斯模糊）0 驱动错误、0 GPU fault/hang、0 panic、`map_errors=0`、`latch_errors=0`。
+- **上游 `UniXNU`（`f383c9fa`）、`Adreno740`（`a8a41de8`）与 `NativeMetal`（`b17c4b77`）同步及根因修复**：
+  - **Adreno 740 KMD 同步至上游 `a8a41de8`**（启用 Method 19 `SubmitManifest`、16 KiB 只读共享状态页 `WaitFence` 加速、以及精简后的 xigua 16 KiB 适配），并修复 GPU 偶发抢占切换超时恢复（`[adreno recovery] reason=2`）后 `native_adreno_both_rings_fences` 未放行已重放 Ring 1 围栏导致显示冻结的问题；
+  - **GPU 前端全面同步至上游 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`b17c4b77`）**：构建单一扁平 arm64e iOS 27 插件 `NativeAdrenoMetal.bundle`（14.4 MB，5 文件只读 addon，单 CDHash `95798f6c`，**零 Vulkan / 零 `m2v` / 0 `blr` / 0 `xpaci`**，通过 529 个 24A446 运行时符号导入审计）；
+  - **合入并保留全部 xigua iOS 27 专属适配**：`any(target_os = "macos", target_os = "ios")` 后端编译门控、`air.sincos.*`/`air.sincospi.*`/`air.sinpi.*`/`air.cospi.*`/`air.tanpi.*`/`air.modf.*` 内建函数（修复 `MercuryPoster` 动态壁纸）、`MTLStorageModePrivate` 非对齐 UBO 的 RenderPass 前 `CP_MEMCPY` Path 3 路径（修复 `iconservicesagent` 全部桌面图标）、iOS `newLibraryWithSource:` 走系统 `_MTLDevice` XPC 编译（修复 `CoreImage` / 天气小组件）、`NMV2LinearTextureLayout` 与 `backboardd` 实时执行/双环优先级分离；实机截屏确认锁屏壁纸、主屏第 1/2 页全部应用图标、天气/日历小组件与液态玻璃 Dock 100% 完整渲染，全启动周期 `0` 条 GPU 渲染报错；
+- **原生 SM8550 三摄（后置主摄/超广角 + 前置）与 PM8550 闪光灯/手电筒**：
+  - 内核态 `kernel/camera/` 实现 SM8550 Titan 780 CCI / CSIPHY / CSID / VFE-RDI / CPAS / 共享 16-lease APPS SMMU 驱动与 `AppleCamera` IOService，支持后置 1x 主摄（Sony IMX890）、后置 0.5x 超广角（Sony IMX355）、前置摄像头（Samsung S5K3P9）及快速焦段/前后摄切换；
+  - 集成 PM8550 SPMI Flash LED 驱动，支持拍照自动闪光灯频闪（`m=2`）与录像常亮补光/手电筒（`m=1`）；
+  - 用户态以独立只读 overlay 挂载 `patches/mediacapture/` 构建的 `ISP.mediacapture`（CDHash `b77b4b82`，220 KiB FigCapture provider），支持原装相机 App 预览、1x/0.5x/2x 变焦、拍照、前后摄录像与相册落盘。
+- **此前 2026-12-03 主线特性全部保留**：
 - **纯内核音频与触感栈（零用户态音频/触感插件）**：`XiguaIOA2Device` 直接在内核态向原装 `IOAudio2Family` / `audiomxd` 发布 `Speaker`、`Receiver`、`HPMic` 与 `Actuator` 四个端点，彻底移除了旧版用户态 `ShengAudio.pdev` 与 `XiguaHaptics.pdev`；SPMI 总线映射缓存直驱 PM8550B HAP525 线性马达，消除多秒触感延迟与播放卡顿/爆音。
 - **动态温控/调频、不限时常驻、USB 远程干净重启、启动期显示就绪屏障、持久化 AKS 保护、「文件」App 根挂载修复、120 Hz 流畅度、多任务快照兼容、充电显示、本地安全软件 AES 与 ColorOS 17 LUN4 蜂窝兼容内核基线（内核 `8254bc8f`）**：
   - **支持关闭自动重启定时（不限时常驻）并兼容基带控制准入**：在 `kernel/usb/XiguaRecovery.c` 支持 `xigua27-recovery-seconds=0` 禁用有限定时自动重启（保留每 2 秒 Gunyah 硬件看门狗正常喂狗，且向运行时子系统传递 30 天安全截止窗口 `~2.59×10^9 ms <= UINT32_MAX`，避免溢出 `absolutetime_to_nanoseconds` 导致 `xigua_baseband_control_context_ready()` 拒绝基带唤醒而卡在 `DMS mode=5`；测试镜像传 `60..1800` 或缺省仍维持有限回归定时）。
@@ -49,7 +49,7 @@
 | --- | --- | --- |
 | 启动、CPU 与内存 | 主线实机可进入 iOS 并正常返回 Android（3/3 稳定 root 采样，0 panic）。8 核 8 GiB 内存，Cortex-X3 Prime（3.19 GHz）位于逻辑 `cpu3`，EPSS 满频与 1804 MHz L3 已实机验证。 | 整机 24 GiB 内存映射、长时间稳定性与系统休眠。 |
 | UFS 与 APFS | 主线实机验证 128 GiB UFS ROM 启动、APFS Data 读写与检查点持久有效；IO 一致性 8 槽并行读（`mask=0x15554`）、`isssd=1`、8×256 KiB 缓冲池与 WriteBooster 已实机运行。 | 意外断电恢复与长期持久性。 |
-| 屏幕与 Adreno 740 | 主线实机验证 120 Hz DPU 翻页、Route 3 零 Vulkan NativeMetal（`UniXNU/NativeMetal 2077`）渲染、锁屏 3D 壁纸、主屏全部图标、天气/日历/地图/备忘录/股市小组件与 Spotlight 实时高斯模糊正常显示（866 次翻页，`liveMiB=30 MiB`，31 个 Metal 进程 0 驱动报错，0 故障/挂起）。 | 重载 3D 场景持续高帧率、亮度调节与完整图形兼容性。 |
+| 屏幕与 Adreno 740 | 主线实机验证 120 Hz DPU 翻页、上游 `Adreno740`（`a8a41de8`）Method 19 `SubmitManifest` + 只读共享状态页、Route 3 零 Vulkan NativeMetal（`UniXNU/NativeMetal 2077 @ b17c4b77`）渲染、锁屏动态壁纸、主屏第 1/2 页全部图标、天气/日历小组件与液态玻璃 Dock 正常显示，且实测抢占恢复后双环围栏无冻结（0 驱动报错，0 SMMU fault）。 | 重载 3D 场景持续高帧率、亮度调节与完整图形兼容性。 |
 | 触摸与按键 | Synaptics S3910 物理触摸、底边返回主屏、PDC 中断，以及实体电源键、音量加（PMK8550 SID0 PON RESIN）与音量减（PM8550 SID1 GPIO6）均已通过同版本主线实机验证。 | 触摸延迟微调、边缘覆盖与长按组合键场景。 |
 | WCN7850 Wi-Fi | 主线实机确认 `en0` 正常发布；同版本实机已验证 2.4 GHz / 5 GHz WPA2 连接、频段切换、重启后自动加入与 Safari 联网（含 5G SA 共存）。 | 热点、其他安全模式及休眠后重连。 |
 | 蜂窝与双 SIM | 主线实机确认双卡 5G SA 驻网（`sub=0/1 NR=2/0`）并修复离线 USB 启动阻塞；同版本实机已验证双卡 AP-IMS 5G SA VoNR 通话、IMS 短信收发、IPv4/IPv6 数据与默认数据卡热切换。 | 更多运营商、其他网络制式与长期驻网。 |
@@ -58,7 +58,8 @@
 | 蓝牙 | 主线实机确认 `bluetoothd` 准入与共享 SMMU 路径正常；同版本实机已验证系统设置搜索、数字配对及重启后复用配对重连。 | 选定主线镜像的完整配对复测、蓝牙音频、BLE 与更多外设。 |
 | 电池与充电 | BQ28Z610 系列电量计与 ADSP `PMIC_RTR_ADSP_APPS` GLINK 充电遥测已接入并在主线实机验证（`online=1 vbus_uv=4889000 external=1 charging=1 errors=0 timeouts=0`），锁屏、主屏、控制中心及应用状态栏均可实时稳定显示充电标志。 | 全电量范围、快充、温控与完整充电策略。 |
 | USB | 主线实机已验证 USB CDC 实时调试通道，且 Stage 5 正常启动不再依赖主机 CDC DTR。 | 物理断线重连、panic 期间传输及其他 USB 功能。 |
-| 相机、指纹与其他外设 | 相机（Plan B 仍在独立实验中）、指纹识别及 Touch ID、GNSS、NFC 与其他传感器均未列入当前主线的已验证功能。 | 补齐端到端实机验证。 |
+| 相机与闪光灯 | 主线实机验证后置主摄（IMX890 1x）、后置超广角（IMX355 0.5x）、前置（S5K3P9）预览、拍照、录像、相册落盘与快速切换，以及 PM8550 拍照闪光灯频闪与录像常亮补光。 | OIS/AF 闭环自动对焦、HDR/人像/慢动作与更高帧率录像。 |
+| 指纹与其他外设 | 指纹识别及 Touch ID、GNSS、NFC 与其他传感器均未列入当前主线的已验证功能。 | 补齐端到端实机验证。 |
 
 ## 仓库目录结构
 
@@ -67,15 +68,17 @@
 - [board/](board/)：板级配置（`board.toml`、`feeds.toml`、`configs/xigua_ios27_16k_defconfig`）及基础板载驱动源码。本地设备专属的 APFS Data 卷 UUID 已留作占位符，由本地构建配置提供。
 - [kernel/](kernel/)：**全部纯内核侧适配源码**（替代原 `overrides/`，不含任何用户态代码）：
   - `kernel/audio/`：纯内核 `IOAudio2Device`（`Speaker` / `Receiver` / `HPMic` / `Actuator`）、PM8550B HAP525 触感、ADSP PCM 与语音路由；
+  - `kernel/camera/`：SM8550 Titan 780 三摄（IMX890 / IMX355 / S5K3P9）、PM8550 闪光灯/手电筒、16-lease 共享 APPS SMMU 与 `AppleCamera` IOService；
   - `kernel/display/`：DPU 双环无闪烁与中断驱动 GPU 围栏唤醒（`NativeLegacyDisplay.cpp`）；
-  - `kernel/gpu/`：Adreno 740 16 KiB KMD 流畅度与双环无闪烁修复、8 档 GPU DCVS 与 SM8550 EPSS CPU/L3 调频；
+  - `kernel/gpu/`：Adreno 740 16 KiB KMD 适配（同步至上游 `a8a41de8` + 双环恢复围栏修复）、8 档 GPU DCVS 与 SM8550 EPSS CPU/L3 调频；
   - `kernel/hid/`：PMK8550/PM8550 实体电源键与音量键及 HID 输入；
   - `kernel/modem/`：MPSS/GLINK/IMSDCM 内核侧 owner 与双卡 AP-IMS `wds-bridge`；
   - `kernel/power/`：ADSP PMIC GLINK 充电通道初始化（`AdspProbe.cpp`）与电池/外部供电充电状态上报（`XiguaBattery27.cpp`）；
   - `kernel/security/`：`IOAESAccelerator` 本地 AKS 派生软件密钥及 AES-CBC/ECB/CTR 引擎（`NativeAES.cpp`、`OriginalAESABI.h`）；
   - `kernel/ufs/`：IO 一致性 8 槽并行 UFS 读取、WriteBooster、无锁缓冲池与块设备；
   - `kernel/usb/`：Stage 5 离线基带启动修复与 USB CDC 调试通道。
-- [patches/gpu-frontend/](patches/gpu-frontend/)：**当前仅存的用户态适配补丁**——面向 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`d339595`）的 xigua iOS 27 增量补丁（`native-metal-xigua-ios27.patch`）及 arm64e LLVM IR PAC 认证工具（`xigua_rust_arm64e.cpp`），构建单一零 Vulkan `NativeAdrenoMetal.bundle` 以独立只读 GPU addon 挂载加载，不改动任何 Apple 原装用户态文件。
+- [patches/gpu-frontend/](patches/gpu-frontend/)：面向 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`b17c4b77`）的 xigua iOS 27 增量补丁（`native-metal-xigua-ios27.patch`）及 arm64e LLVM IR PAC 认证工具（`xigua_rust_arm64e.cpp`），构建单一零 Vulkan `NativeAdrenoMetal.bundle` 以独立只读 GPU addon 挂载加载。
+- [patches/mediacapture/](patches/mediacapture/)：独立只读挂载的 `ISP.mediacapture` FigCapture provider 插件源码（连接 `AppleCamera` 内核驱动与原装相机 App，不改动任何 Apple 原装用户态文件）。
 - [mainline.json](mainline.json)：上游修订、硬件配置参数与选定主线构建产物的 SHA-256。
 - 许可证见 [LICENSE](LICENSE) 及 [LICENSES/](LICENSES/)（包含 `ShengUfs`、`NativeAdreno` MIT 与 `NativeMetal` MIT 许可声明）。各源码文件保留其 SPDX 标记。
 

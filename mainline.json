@@ -1,7 +1,7 @@
 {
-  "selected_at": "2026-12-03T14:30:35Z",
+  "selected_at": "2026-12-05T18:30:00Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal mainline (strict-prelinked thermal/DVFS + Files root-union VFS + ColorOS 17 LUN4 GPT + ADSP charger GLINK/battery + local AKS-derived IOAESAccelerator + non-MNT_CPROTECT compat + unlimited uptime via xigua27-recovery-seconds=0 with UINT32_MAX-safe 30-day modem runtime window + persistent UFS-Data AKS identity safeguard + USB CDC reboot.now clean reboot + pre-launchd GPU/Display readiness barrier kernel 8254bc8f, UniXNU/NativeMetal 2077 @ d339595 + iOS 27 arm64e adaptations + <=64KiB linear texture & MTLEvent slab sub-allocation + texture BO pool recycling + f16 derivative f32 promotion + backboardd RT executors + Dual-Ring GPU priority separation + cross-process AIR-v5 cache + NMV2LinearTextureLayout + Mac family guards, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
+  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal + Triple-Camera & PM8550 Flash/Torch mainline (upstream UniXNU f383c9fa + Adreno740 a8a41de8 16 KiB + Method 19 SubmitManifest + RO shared status page + dual-ring display fence recovery replay fix kernel 7d850c5b, UniXNU/NativeMetal 2077 @ b17c4b77 + xigua iOS 27 arm64e adaptations + air.sincos*/sinpi/cospi/tanpi/modf + Path 3 private-buffer unaligned UBO blit + iOS XPC CoreImage shader compile + NMV2LinearTextureLayout + backboardd RT/Ring-0 separation, native SM8550 Triple-Camera IMX890 1x / IMX355 0.5x / S5K3P9 Front + PM8550 Flash/Torch + ISP.mediacapture FigCapture plugin, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,28 +10,28 @@
   },
   "artifacts": {
     "boot_image": {
-      "sha256": "6aa0cb21dd26c3f60a5f148aaddb50b474463112fdd9d6a78c78bb6483dd2bf1",
+      "sha256": "409721d8ec119f6096c05cf1f169ca657c28457c7813ef86d7dcd1030dbe4a3e",
       "bytes": 76861440
     },
     "prelinked_kernel": {
-      "sha256": "8254bc8f6cb085b874d1d26454569e6fa106fd676c906fcff727031ee4f61905",
-      "bytes": 116129792
+      "sha256": "7d850c5b9c8da168284dd08a16c7995a688275a439257aa78fbccb9a5255b1f2",
+      "bytes": 116244480
     },
     "native_kernel": {
-      "sha256": "0580f1ff9e2163403e24906a255adbe8c5c40c8afe0f4969fa77537b740dd233",
-      "bytes": 42635640
+      "sha256": "eee769b7d284823f39c69f96bb8ff01b10348d7cf12a9b47f506707cff90724e",
+      "bytes": 42790344
     },
     "packed_kernel": {
-      "sha256": "9d984c6a092d3389128e4a0ea6704c654793e4bf30207d58107636fdb85e6a62",
-      "bytes": 57272640
+      "sha256": "fc443e7ba4fd81f5fdf7605c3e8cae67221e1236190c473412120414d545bfd8",
+      "bytes": 57387376
     }
   },
   "gpu_sources": {
-    "UniXNU": "8542980d02b4",
-    "Adreno740": "1c9029bc3216a39d9e514ba41dee12e95e8f3598",
+    "UniXNU": "f383c9fad229bee0e9b2161fd05c6eaf78bc858e",
+    "Adreno740": "a8a41de8c65c903887083ad7e02ef2b69ab8cbde",
     "NativeMetal_repo": "https://github.com/UniXNU/NativeMetal",
     "NativeMetal_branch": "2077",
-    "NativeMetal_commit": "d3395957b11dab8548d8068484736cc2d59748e2",
+    "NativeMetal_commit": "b17c4b77bed15a6de105e2e8712ad1bd095e19e8",
     "architecture": "route3-native-metal",
     "zero_vulkan": true,
     "zero_m2v": true
@@ -39,12 +39,24 @@
   "gpu_frontend": {
     "architecture": "route3-native-metal",
     "zero_vulkan": true,
-    "addon_sha256": "c91cc9083cd3ca592795d21fecc065c5084f2d26f520dcfed982b46ba3fc1a0b",
-    "trust_sha256": "bef31665f4f5c229623e00eda71467117a8030f491d3f408f816fc91f55ddb0a",
+    "addon_sha256": "f11238f8606303185bac1d36951de275288952fb920120f067b552060a8915f1",
+    "trust_sha256": "0249f9f7c8315507b245b691d94007f8fca917844c485e1d5ddb26d819ccdb82",
     "owner_cdhashes": [
-      "84625c35a310d89adf636fe3f2b2ba25edcf4f5f"
+      "95798f6cd51ab624e94555d6625afda0e615b732"
     ],
     "file_count": 5
+  },
+  "camera": {
+    "sensors": [
+      "IMX890 (Rear Wide 1x)",
+      "IMX355 (Rear Ultra-Wide 0.5x)",
+      "S5K3P9 (Front)"
+    ],
+    "flash_torch": "PM8550 SPMI Flash LED (auto flash strobe + video torch)",
+    "isp_plugin": "/System/Library/MediaCapture/ISP.mediacapture",
+    "isp_sha256": "88e2bf8b631ad254a161961d6f59fe59b60a9cc25e44d057b2339395c2dad700",
+    "isp_cdhash": "b77b4b8250154cc840c90e0b378e3452ff63447d",
+    "isp_bytes": 220272
   },
   "wifi_settings": {
     "station": "en0",

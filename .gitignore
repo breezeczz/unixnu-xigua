@@ -19,6 +19,7 @@
 !/board/package/ios27-usb/**/*.inc
 !/kernel/
 !/kernel/audio/
+!/kernel/camera/
 !/kernel/display/
 !/kernel/gpu/
 !/kernel/hid/
@@ -39,3 +40,6 @@
 !/patches/gpu-frontend/
 !/patches/gpu-frontend/*.patch
 !/patches/gpu-frontend/*.cpp
+!/patches/mediacapture/
+!/patches/mediacapture/*.c
+!/patches/mediacapture/*.h

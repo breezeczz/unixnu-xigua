@@ -255,7 +255,7 @@ static IOBufferMemoryDescriptor *systemDescriptor(size_t bytes,bool write_combin
     static uint32_t selectedKiB=UINT32_MAX;
     uint32_t contigKiB=__atomic_load_n(&selectedKiB,__ATOMIC_RELAXED);
     if(contigKiB==UINT32_MAX) {
-        contigKiB=16;
+        contigKiB=0;
         PE_parse_boot_argn("gpu-bo-contig",&contigKiB,sizeof contigKiB);
         __atomic_store_n(&selectedKiB,contigKiB,__ATOMIC_RELAXED);
     }
@@ -279,7 +279,7 @@ static IOBufferMemoryDescriptor *systemDescriptor(size_t bytes,bool write_combin
     if(wired)*wired=mach_absolute_time();
     return descriptor;
 }
-IOReturn NativeAdrenoMemory::prepareSystem(size_t bytes,bool write_combined,NativeAdrenoSystemPages *out,unsigned bits)
+IOReturn NativeAdrenoMemory::prepareSystem(size_t bytes,bool write_combined,NativeAdrenoSystemPages *out,unsigned bits,bool coherent)
 {
     if(!out || out->held() || !bytes || (bytes&4095) || (bits && !outputWidth(bits)))return kIOReturnBadArgument;
     const size_t backing=backingAllocationBytes(bytes);
@@ -300,8 +300,9 @@ IOReturn NativeAdrenoMemory::prepareSystem(size_t bytes,bool write_combined,Nati
     if(!made)made=wired=mach_absolute_time();   /* a contiguous run: made and wired in one step */
     if(descriptor->getLength()!=backing) {descriptor->complete();descriptor->release();return kIOReturnUnsupported;}
     bool cleaned=false;
-    /* Default-attribute pages may still hold the zero fill in a CPU's cache: written back here, by physical runs, as allocateSystem would. */
-    if(!write_combined) {
+    /* Default-attribute pages may still hold the zero fill in a CPU's cache: written back here, by physical runs, as allocateSystem would.
+     * R1-1: Under gpu-owned-coherent=1 (coherent==true), the GPU reads owned BOs coherently via SMMU WB-IS PTEs; skip the zero-fill clean. */
+    if(!write_combined && !coherent) {
         cleaned=true;
         for(size_t offset=0;offset<backing && cleaned;) {
             IOByteCount length=0;
@@ -325,20 +326,19 @@ void NativeAdrenoMemory::discardSystem(NativeAdrenoSystemPages *pages)
     if(pages->grant)NativeAdrenoPoolRelease(pages->grant);
     *pages=NativeAdrenoSystemPages{};
 }
-IOReturn NativeAdrenoMemory::allocateSystem(size_t bytes,unsigned bits,size_t budget,bool write_combined,NativeAdrenoSystemPages *prepared,size_t cpu_backing_budget)
+IOReturn NativeAdrenoMemory::allocateSystem(size_t bytes,unsigned bits,size_t budget,bool write_combined,NativeAdrenoSystemPages *prepared,bool coherent,size_t cpu_backing_budget)
 {
     if(descriptor_ || grant_ || spans_ || quarantined_)return kIOReturnBusy;
     if(!bytes || (bytes&4095) || !outputWidth(bits) || !budget)return kIOReturnBadArgument;
     if(bytes>budget)return kIOReturnNoResources;
-    NativeAdrenoCpuState cpu_state{};
-    IOReturn status=NativeAdrenoQueryCpuPages(&cpu_state);if(status!=kIOReturnSuccess)return status;
     const size_t backing=backingAllocationBytes(bytes);
-    if(!backing)return kIOReturnBadArgument;
+    if(!backing)return kIOReturnUnsupported;
     if(backing>cpu_backing_budget)return kIOReturnNoResources;
+    NativeAdrenoCpuState cpu{};
+    IOReturn status=NativeAdrenoQueryCpuPages(&cpu);if(status!=kIOReturnSuccess)return status;
     /* Pages prepared outside the lock for this very request are taken over; any other request makes its own. */
     bool cleaned=false;
-    if(prepared && prepared->held() && prepared->bytes==bytes && prepared->backing_bytes==backing &&
-       prepared->write_combined==write_combined) {
+    if(prepared && prepared->held() && prepared->bytes==bytes && prepared->backing_bytes==backing && prepared->write_combined==write_combined) {
         descriptor_=prepared->descriptor;grant_=prepared->grant;cleaned=prepared->cleaned;*prepared=NativeAdrenoSystemPages{};
     } else if(prepared || NativeAdrenoPoolAllocate(bytes,UINT64_C(1)<<bits,write_combined,&grant_)!=kIOReturnSuccess) {
         /* A caller that offers prepared pages holds the driver's lock: the pool's zero fill maps its run in the kernel map and is not
@@ -360,8 +360,8 @@ IOReturn NativeAdrenoMemory::allocateSystem(size_t bytes,unsigned bits,size_t bu
     if(status==kIOReturnSuccess) {
         system_=true;prepared_=true;bytes_=bytes;backing_bytes_=backing;write_combined_=write_combined;owner_pid_=proc_selfpid();noteSystem((int64_t)backing,owner_pid_);
         if(descriptor_)status=descriptor_->getLength()==backing?takeSegments(descriptor_,bytes,UINT64_C(1)<<bits,false):kIOReturnUnsupported;
-        /* Default-attribute pages may still hold the zero fill in this CPU's cache: written back before the GPU reads them. */
-        if(status==kIOReturnSuccess && descriptor_ && !write_combined && !cleaned) {
+        /* Default-attribute pages may still hold the zero fill in this CPU's cache: written back before the GPU reads them (unless owned-coherent). */
+        if(status==kIOReturnSuccess && descriptor_ && !write_combined && !coherent && !cleaned) {
             status=maintainImported(0,bytes,NativeAdrenoClean);
             NativeAdrenoNotePhase(NativeAdrenoPhaseAllocate,bytes);
         }
@@ -384,17 +384,6 @@ IOReturn NativeAdrenoMemory::allocateSystem(size_t bytes,unsigned bits,size_t bu
 extern "C" {volatile uint32_t native_adreno_import_persistent[2];}
 /* Imports whose pages were all non-cacheable ([1]: no CPU maintenance for them) or not ([0]). */
 extern "C" {volatile uint32_t native_adreno_pool_stats_uncached[2];}
-extern "C" {volatile uint32_t native_adreno_import_ro_stats[4];} /* [0] ro hint hits, [1] ro hint KiB, [2] unlocked imports, [3] ro hint misses */
-extern "C" IOReturn NativeAdrenoMaintainPhysicalSpans(const NativeAdrenoPhysicalSpan *spans,size_t count,
-    size_t offset,size_t bytes,NativeAdrenoCacheOperation op);
-struct NativeAdrenoPreparedImport {
-    IOMemoryDescriptor *imported=nullptr;
-    NativeAdrenoPhysicalSpan *spans=nullptr;
-    size_t span_count=0,span_capacity=0,bytes=0;
-    uint64_t address=0;
-    bool read_only=false,owner_uncached=false;
-};
-extern "C" NativeAdrenoPreparedImport *native_adreno_offered_import=nullptr;
 static IOMemoryDescriptor *importRange(uint64_t address,size_t bytes,IODirection direction,void *task)
 {
     const IOOptionBits options=static_cast<IOOptionBits>(direction)|static_cast<IOOptionBits>(kIOMemoryMapperNone);
@@ -404,79 +393,10 @@ static IOMemoryDescriptor *importRange(uint64_t address,size_t bytes,IODirection
     if(range)native_adreno_import_persistent[1]=native_adreno_import_persistent[1]+1;
     return range;
 }
-extern "C" void NativeAdrenoDiscardPreparedImport(NativeAdrenoPreparedImport *p)
-{
-    if(!p)return;
-    if(p->imported) {p->imported->complete();p->imported->release();p->imported=nullptr;}
-    if(p->spans) {IODeleteData(p->spans,NativeAdrenoPhysicalSpan,p->span_capacity);p->spans=nullptr;}
-    p->span_count=p->span_capacity=p->bytes=0;p->address=0;p->read_only=p->owner_uncached=false;
-}
-extern "C" IOReturn NativeAdrenoPrepareImport(void *task,uint64_t address,size_t bytes,unsigned bits,size_t budget,
-    bool force_read_only,NativeAdrenoPreparedImport *out)
-{
-    if(!out || out->imported || out->spans)return kIOReturnBusy;
-    if(!task || !address || (address&4095) || !bytes || (bytes&4095) || address>UINT64_MAX-bytes || !outputWidth(bits) || !budget)
-        return kIOReturnBadArgument;
-    if(bytes>budget)return kIOReturnNoResources;
-    NativeAdrenoCpuState cpu_state{};
-    IOReturn status=NativeAdrenoQueryCpuPages(&cpu_state);if(status!=kIOReturnSuccess)return status;
-    const uint64_t limit=UINT64_C(1)<<bits;
-    IOMemoryDescriptor *imported=importRange(address,bytes,force_read_only?kIODirectionOut:kIODirectionInOut,task);
-    if(!imported)return kIOReturnNoMemory;
-    bool read_only=force_read_only;
-    status=imported->prepare();
-    if(!force_read_only && status==kNativeAdrenoProtectionFailure) {
-        imported->release();imported=nullptr;
-        imported=importRange(address,bytes,kIODirectionOut,task);
-        if(!imported)return kIOReturnNoMemory;
-        status=imported->prepare();
-        if(status==kIOReturnSuccess)read_only=true;
-    }
-    if(status!=kIOReturnSuccess) {imported->release();return status;}
-    if(imported->getLength()!=bytes) {imported->complete();imported->release();return kIOReturnUnsupported;}
-    const size_t cap=bytes/4096;
-    NativeAdrenoPhysicalSpan *spans=IONewData(NativeAdrenoPhysicalSpan,cap);
-    if(!spans) {imported->complete();imported->release();return kIOReturnNoMemory;}
-    size_t span_count=0;
-    for(size_t offset=0;offset<bytes;) {
-        IOByteCount length=0;
-        const addr64_t physical=imported->getPhysicalSegment(offset,&length,kIOMemoryMapperNone);
-        if(!physical || (physical&4095) || length<4096 || physical>=limit) {
-            IODeleteData(spans,NativeAdrenoPhysicalSpan,cap);imported->complete();imported->release();return kIOReturnUnsupported;
-        }
-        size_t step=(size_t)(length&~IOByteCount(4095));
-        if(step>bytes-offset)step=bytes-offset;
-        if(step>limit-physical) {
-            IODeleteData(spans,NativeAdrenoPhysicalSpan,cap);imported->complete();imported->release();return kIOReturnUnsupported;
-        }
-        if(NativeAdrenoPoolContains(physical,step)) {
-            IODeleteData(spans,NativeAdrenoPhysicalSpan,cap);imported->complete();imported->release();return kIOReturnNotPermitted;
-        }
-        if(span_count && physical==spans[span_count-1].physical+spans[span_count-1].bytes)
-            spans[span_count-1].bytes+=step;
-        else spans[span_count++]={offset,physical,step};
-        offset+=step;
-    }
-    out->imported=imported;out->spans=spans;out->span_count=span_count;out->span_capacity=cap;
-    out->bytes=bytes;out->address=address;out->read_only=read_only;
-    out->owner_uncached=NativeAdrenoPagesUncached(spans,span_count);
-    return kIOReturnSuccess;
-}
 IOReturn NativeAdrenoMemory::importTask(void *task,uint64_t address,size_t bytes,unsigned bits,size_t budget)
 {
     native_adreno_import_stage=10;
     if(descriptor_ || grant_ || imported_ || spans_ || quarantined_)return kIOReturnBusy;
-    if(NativeAdrenoPreparedImport *p=native_adreno_offered_import; p && p->imported && p->spans && p->address==address && p->bytes==bytes) {
-        imported_=p->imported;spans_=p->spans;span_count_=p->span_count;span_capacity_=p->span_capacity;
-        bytes_=p->bytes;read_only_=p->read_only;owner_uncached_=p->owner_uncached;prepared_=true;
-        p->imported=nullptr;p->spans=nullptr;p->span_count=p->span_capacity=p->bytes=0;p->address=0;
-        native_adreno_import_stage=19;
-        native_adreno_pool_stats_uncached[owner_uncached_]=native_adreno_pool_stats_uncached[owner_uncached_]+1;
-        native_adreno_bo_memory[7]=native_adreno_bo_memory[7]+(uint32_t)span_count_;
-        native_adreno_import_ro_stats[2]=native_adreno_import_ro_stats[2]+1;
-        owner_pid_=proc_selfpid();import_noted_=true;noteImport((int64_t)bytes,owner_pid_);
-        return kIOReturnSuccess;
-    }
     native_adreno_import_stage=11;
     if(!task || !address || (address&4095) || !bytes || (bytes&4095) || address>UINT64_MAX-bytes || !outputWidth(bits) ||
         !budget)return kIOReturnBadArgument;
@@ -509,26 +429,20 @@ IOReturn NativeAdrenoMemory::importTask(void *task,uint64_t address,size_t bytes
     span_capacity_=bytes/4096;
     spans_=IONewData(NativeAdrenoPhysicalSpan,span_capacity_);
     if(!spans_) {status=kIOReturnNoMemory;goto failed;}
-    for(size_t offset=0;offset<bytes;) {
+    for(size_t offset=0;offset<bytes;offset+=4096) {
         IOByteCount length=0;
         addr64_t physical=imported_->getPhysicalSegment(offset,&length,kIOMemoryMapperNone);
-        if(!physical || (physical&4095) || length<4096 || physical>=limit)
-            {native_adreno_import_stage=18;native_adreno_import_fail_pa=physical;native_adreno_import_fail_offset=offset;
-             status=kIOReturnUnsupported;goto failed;}
-        size_t step=(size_t)(length&~IOByteCount(4095));
-        if(step>bytes-offset)step=bytes-offset;
-        if(step>limit-physical)
+        if(!physical || (physical&4095) || length<4096 || physical>=limit || 4096>limit-physical)
             {native_adreno_import_stage=18;native_adreno_import_fail_pa=physical;native_adreno_import_fail_offset=offset;
              status=kIOReturnUnsupported;goto failed;}
         /* A range that maps pool pages (a client view of a pool BO) is not imported: the pin of such a range holds no page, so the
          * pool could give the pages to another client while this import still maps them for the GPU. */
-        if(NativeAdrenoPoolContains(physical,step))
+        if(NativeAdrenoPoolContains(physical,4096))
             {native_adreno_import_stage=18;native_adreno_import_fail_pa=physical;native_adreno_import_fail_offset=offset;
              status=kIOReturnNotPermitted;goto failed;}
         if(span_count_ && physical==spans_[span_count_-1].physical+spans_[span_count_-1].bytes)
-            spans_[span_count_-1].bytes+=step;
-        else spans_[span_count_++]={offset,physical,step};
-        offset+=step;
+            spans_[span_count_-1].bytes+=4096;
+        else spans_[span_count_++]={offset,physical,4096};
     }
     native_adreno_import_stage=19;
     owner_uncached_=NativeAdrenoPagesUncached(spans_,span_count_);
@@ -631,6 +545,8 @@ IOReturn NativeAdrenoMemory::release()
 }
 IOReturn NativeAdrenoMemory::releaseSystemInto(NativeAdrenoSystemPages *out)
 {
+    // The qualified 16 KiB path completes the descriptor while the BO still owns it.
+    if(NativeAdrenoCpuPageBytes()!=4096)return release();
     if(!out || out->held() || !system_ || !(descriptor_ || grant_) || !prepared_ || imported_ || device_references_ || quarantined_)return release();
     /* The GPU no longer maps the pages (the free unmapped them first) and every client view holds the descriptor itself, or its own
      * reference to the pool grant. */
@@ -680,6 +596,21 @@ IOReturn NativeAdrenoMemory::acquireDeviceWrites(size_t offset,size_t bytes,unsi
 }
 /* Imported pages have no kernel mapping here (and write-combined ones only a non-cacheable one); maintain each span's part of
  * [offset, offset+bytes) by physical address. */
+/* Weak fallback used only by host unit-test binaries that stub NativeAdrenoMaintainPhysicalPages without linking
+ * NativeAdrenoCpu.cpp; kernel builds link the strong batched implementation in NativeAdrenoCpu.cpp. */
+__attribute__((weak)) IOReturn NativeAdrenoMaintainPhysicalSpans(const NativeAdrenoPhysicalSpan *spans,size_t count,
+    size_t offset,size_t bytes,NativeAdrenoCacheOperation op)
+{
+    for(size_t i=0;i<count;++i) {
+        const NativeAdrenoPhysicalSpan &span=spans[i];
+        const size_t begin=offset>span.offset?offset:span.offset;
+        const size_t end=offset+bytes<span.offset+span.bytes?offset+bytes:span.offset+span.bytes;
+        if(begin>=end)continue;
+        const IOReturn status=NativeAdrenoMaintainPhysicalPages(span.physical+(begin-span.offset),end-begin,op);
+        if(status)return status;
+    }
+    return kIOReturnSuccess;
+}
 IOReturn NativeAdrenoMemory::maintainImported(size_t offset,size_t bytes,NativeAdrenoCacheOperation op)
 {
     return NativeAdrenoMaintainPhysicalSpans(spans_,span_count_,offset,bytes,op);
