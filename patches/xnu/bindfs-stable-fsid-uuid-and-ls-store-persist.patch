@@ -100,7 +100,17 @@
  	static const char caches[] = "/private/var/mobile/Containers/Data/InternalDaemon/EC481CD5-0269-408D-B699-2E24E2C87F91/Library/Caches";
  	static const char *const files[] = {
  		"com.apple.LaunchServices-33554481-v2.csstore",
-@@ -9178,9 +9178,19 @@
+@@ -9172,15 +9172,27 @@
+ 	struct unlink_args request = {.path = scratch + 0xc00};
+ 	int32_t result = 0;
+ 	if (!mounted) {
+-		if (!copyout(marker, request.path, sizeof(marker))) {
+-			(void)unlink(p, &request, &result);
+-		}
++		/* Stage 2 qualification boots never mount App Cryptex and never run
++		 * lsd; preserve ls-store-rebuilt-3 so LaunchServices/IconServices
++		 * caches survive across qualification cycles. Use x27-ls-refresh=1
++		 * to force an explicit rebuild. */
  		return;
  	}
  	vfs_context_t ctx = vfs_context_current();
@@ -111,7 +121,7 @@
 +	 * ATTR_VOL_UUID, so LaunchServices .csstore and IconServices
 +	 * lsDatabaseUUID-keyed icon caches stay valid across consecutive
 +	 * App Cryptex boots. Rebuild once on migration (ls-store-rebuilt-3),
-+	 * after any non-AppCryptex boot, or when x27-ls-refresh=1 is set. */
++	 * or when x27-ls-refresh=1 is set. */
 +	uint32_t force_refresh = 0;
 +	(void)PE_parse_boot_argn("x27-ls-refresh", &force_refresh, sizeof(force_refresh));
 +	vnode_t vp = NULLVP;
@@ -123,7 +133,7 @@
  	int removed = 0;
  	char path[192];
  	for (unsigned i = 0; i < 2; ++i) {
-@@ -9189,6 +9199,6 @@
+@@ -9189,6 +9201,6 @@
  			removed++;
  		}
  	}

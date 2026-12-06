@@ -28,10 +28,12 @@ static u8 g_no_bssid[6];   /* the driver compares received frames with the inter
 static struct ieee80211_hw *g_hw; static const struct ieee80211_ops *g_ops; static struct ieee80211_vif *g_vif;
 static struct nw_wifi_events g_ev;
 
-enum { REQ_NONE, REQ_SCAN, REQ_CONNECT, REQ_DISCONNECT };
 struct connect_req { u8 ssid[32]; u8 ssid_len; u8 bssid[6]; int has_bssid; char pass[65]; int pass_len; int has_pass; };
-static struct { int kind; struct connect_req conn; } g_req;
+static int g_want_disconnect, g_want_connect, g_want_scan;
+static struct connect_req g_conn_req;
 static struct connect_req g_pending_conn;
+static u64 g_connect_wait_at;
+static int g_cancel_retried;
 
 struct txq_item { struct txq_item *next; u16 len; u8 data[]; };
 static struct txq_item *g_txq_head, *g_txq_tail; static unsigned g_txq_n;
@@ -462,7 +464,7 @@ void nw_sta_eapol_status(bool acked) {
 static void finish_authorized(void) {
   if (set_sta_state(IEEE80211_STA_AUTHORIZED)) { connect_done(NW_RES_FAILED); return; }
   C.state = NW_STA_UP; C.bmiss_at = 0; nw_wifi_stats.stage = 8; C.hb_at = lx_now_ms(); C.hb_frames = nw_wifi_stats.frames; C.hb_beacons = nw_wifi_stats.beacons; C.hb_quiet = 0;
-  lx_log(6, "wifi: connected"); connect_done(NW_RES_OK); }
+  lx_log(4, "wifi: connected"); connect_done(NW_RES_OK); }
 /* Once a second while connected: what arrived. A second with nothing at all is logged with the receive rings and the transmit outcomes, and the
  * firmware is asked for its ring and receive statistics once per quiet spell; every tenth second the same line is logged anyway. */
 static void heartbeat(u64 now) {
@@ -491,7 +493,7 @@ static void handle_eapol(const u8 *p, unsigned len) {
     static const u8 rsn[] = { WLAN_EID_RSN, 20, 1, 0, 0x00, 0x0f, 0xac, 4, 1, 0, 0x00, 0x0f, 0xac, 4, 1, 0, 0x00, 0x0f, 0xac, 2, 0, 0 };
     unsigned body = sizeof *o - 4 + sizeof rsn; o->len[0] = body >> 8; o->len[1] = body; o->info[0] = 0x01; o->info[1] = 0x0a; o->keylen[0] = 0;
     memcpy(o->replay, k->replay, 8); memcpy(o->nonce, C.snonce, 32); o->datalen[0] = 0; o->datalen[1] = sizeof rsn; memcpy(o->data, rsn, sizeof rsn);
-    sign(o, sizeof *o + sizeof rsn); send_eapol(o, sizeof *o + sizeof rsn); lx_log(6, "wifi: handshake message 2 sent"); return; }
+    sign(o, sizeof *o + sizeof rsn); send_eapol(o, sizeof *o + sizeof rsn); lx_log(4, "wifi: handshake message 2 sent"); return; }
   if (!C.ptk_ready || !mic) return;
   memcpy(buf, p, total); struct eapol_key *c = (void *)buf; u8 want[16], h[20]; memset(c->mic, 0, 16); nw_hmac_sha1(C.ptk, 16, buf, total, h); memcpy(want, h, 16);
   if (memcmp(want, k->mic, 16)) { lx_log(4, "wifi: handshake MIC check failed (wrong passphrase?)"); if (C.state == NW_STA_KEYS && pairwise) { connect_done(NW_RES_BAD_KEY); } return; }
@@ -512,7 +514,7 @@ static void handle_eapol(const u8 *p, unsigned len) {
     /* The keys go in once message 4 completed (the timer does it, at the latest after 300 ms). A repeated message 3 is answered the same way, with
      * its own replay counter. */
     int again = C.hs_stage >= 3;
-    send_eapol(o, sizeof *o); lx_log(6, "wifi: handshake message 4 sent%s (tx acked %u, not acked %u, dropped %u; %s)", again ? " again" : "", nw_eapol_tx[0], nw_eapol_tx[1], nw_eapol_tx[2], tx_reasons());
+    send_eapol(o, sizeof *o); lx_log(4, "wifi: handshake message 4 sent%s (tx acked %u, not acked %u, dropped %u; %s)", again ? " again" : "", nw_eapol_tx[0], nw_eapol_tx[1], nw_eapol_tx[2], tx_reasons());
     if (again) return;
     C.gtk_len = gtk && gtklen >= 16 ? 16 : 0; C.gtk_idx = gtkid; if (C.gtk_len) memcpy(C.gtk, gtk, 16);
     C.hs_stage = 3; C.m4_done = 0; C.m4_at = lx_now_ms(); return; }
@@ -545,7 +547,7 @@ static void on_mgmt(struct sk_buff *skb) {
     g_ops->link_info_changed(g_hw, g_vif, &g_vif->bss_conf, BSS_CHANGED_BSSID | BSS_CHANGED_BASIC_RATES | BSS_CHANGED_BEACON_INT | BSS_CHANGED_ERP_SLOT);   /* the association itself is a change of the interface, below */
     g_ops->vif_cfg_changed(g_hw, g_vif, BSS_CHANGED_ASSOC | BSS_CHANGED_IDLE | BSS_CHANGED_SSID);
     C.started = lx_now_ms(); C.tries = 0;
-    if (C.secure) { C.state = NW_STA_KEYS; lx_log(6, "wifi: associated, waiting for the key handshake"); }
+    if (C.secure) { C.state = NW_STA_KEYS; lx_log(4, "wifi: associated, waiting for the key handshake"); }
     else finish_authorized();
     return; }
   if ((ieee80211_is_deauth(m->frame_control) || ieee80211_is_disassoc(m->frame_control)) && C.state >= NW_STA_AUTH) {
@@ -588,8 +590,8 @@ static void teardown(int notify_lost, int reason) {
 static void timer_fn(struct work_struct *w) {
   (void)w; u64 now = lx_now_ms();
   switch (C.state) {
-  case NW_STA_AUTH: if (now - C.last_tx >= STEP_TIMEOUT_MS) { if (++C.tries > 7) { connect_done(NW_RES_TIMEOUT); return; } lx_log(6, "wifi: authentication sent again (try %d)", C.tries + 1); send_auth(); } break;
-  case NW_STA_ASSOC: if (now - C.last_tx >= STEP_TIMEOUT_MS) { if (++C.tries > 7) { connect_done(NW_RES_TIMEOUT); return; } send_assoc(); } break;
+  case NW_STA_AUTH: if (now - C.last_tx >= STEP_TIMEOUT_MS) { if (++C.tries > 7) { lx_log(4, "wifi: authentication timed out on %u MHz (tries=%d)", C.ap.freq, C.tries); connect_done(NW_RES_TIMEOUT); return; } lx_log(4, "wifi: authentication sent again (try %d)", C.tries + 1); send_auth(); } break;
+  case NW_STA_ASSOC: if (now - C.last_tx >= STEP_TIMEOUT_MS) { if (++C.tries > 7) { lx_log(4, "wifi: association timed out on %u MHz (tries=%d)", C.ap.freq, C.tries); connect_done(NW_RES_TIMEOUT); return; } lx_log(4, "wifi: association sent again (try %d)", C.tries + 1); send_assoc(); } break;
   case NW_STA_KEYS:
     if (C.hs_stage == 3 && (C.m4_done || now - C.m4_at >= 300)) {
       lx_log(6, "wifi: keys installed %s (tx acked %u, not acked %u, dropped %u; %s)", C.m4_done ? "after message 4 completed" : "300 ms after message 4",
@@ -602,12 +604,16 @@ static void timer_fn(struct work_struct *w) {
 
 static void start_connect(const struct connect_req *req) {
   if (C.state >= NW_STA_AUTH) {
-    lx_log(6, "wifi: tearing down previous connection (state=%d) before new join", C.state);
+    lx_log(4, "wifi: tearing down previous connection (state=%d) before new join", C.state);
     lx_cancel_delayed(&g_timer);
     teardown(0, 0);
     C.state = NW_STA_IDLE;
   }
-  if (C.state != NW_STA_IDLE && C.state != NW_STA_SCANNING) return;
+  if (C.state != NW_STA_IDLE && C.state != NW_STA_SCANNING) {
+    lx_log(4, "wifi: cannot start join in state=%d", C.state);
+    connect_done(NW_RES_FAILED);
+    return;
+  }
   struct bss *best = 0;
   lock();
   for (int i = 0; i < g_nbss; i++) { struct bss *b = &g_bss[i]; if (b->ssid_len != req->ssid_len || memcmp(b->ssid, req->ssid, b->ssid_len)) continue;
@@ -633,7 +639,7 @@ static void start_connect(const struct connect_req *req) {
   r = add_station(); if (r) { lx_log(3, "wifi: station setup failed: %d", r); connect_done(NW_RES_FAILED); return; }
   g_ops->link_info_changed(g_hw, g_vif, &g_vif->bss_conf, BSS_CHANGED_BSSID | BSS_CHANGED_TXPOWER);
   C.state = NW_STA_AUTH; C.tries = 0; C.started = lx_now_ms(); nw_wifi_stats.stage = 7;
-  lx_log(6, "wifi: connecting to %02x:%02x:%02x:%02x:%02x:%02x on %u MHz, signal %d dBm, transmit power %d dBm", C.ap.bssid[0], C.ap.bssid[1], C.ap.bssid[2], C.ap.bssid[3], C.ap.bssid[4], C.ap.bssid[5], C.ap.freq, C.ap.signal, g_vif->bss_conf.txpower);
+  lx_log(4, "wifi: connecting to %02x:%02x:%02x:%02x:%02x:%02x on %u MHz, signal %d dBm, transmit power %d dBm", C.ap.bssid[0], C.ap.bssid[1], C.ap.bssid[2], C.ap.bssid[3], C.ap.bssid[4], C.ap.bssid[5], C.ap.freq, C.ap.signal, g_vif->bss_conf.txpower);
   send_auth(); lx_queue_delayed(&g_timer, 100); }
 
 /* ---- the data path ---- */
@@ -653,7 +659,7 @@ int nw_wifi_tx(const uint8_t *eth, size_t len) {
 void nw_wifi_set_events(const struct nw_wifi_events *ev) { g_ev = *ev; }
 int nw_wifi_scan_channels(const uint8_t *ssid, size_t len, const uint16_t *freqs, size_t n_freqs) {
   lock();
-  g_req.kind = REQ_SCAN;
+  g_want_scan = 1;
   g_scan_directed = len != 0;
   g_scan_ssid_len = len > 32 ? 32 : (u8)len;
   if (ssid && g_scan_ssid_len) memcpy(g_scan_ssid, ssid, g_scan_ssid_len);
@@ -669,9 +675,17 @@ int nw_wifi_scan_channels(const uint8_t *ssid, size_t len, const uint16_t *freqs
 int nw_wifi_scan(const uint8_t *ssid, size_t len) { return nw_wifi_scan_channels(ssid, len, 0, 0); }
 int nw_wifi_connect(const uint8_t *ssid, size_t len, const uint8_t *bssid, const char *pass, size_t plen) {
   if (len > 32 || plen > 64) return -1; if (pass && plen < 8) return -1;
-  lock(); g_req.kind = REQ_CONNECT; g_req.conn.ssid_len = len; memset(g_req.conn.ssid, 0, 32); memcpy(g_req.conn.ssid, ssid, len);
-  g_req.conn.has_bssid = bssid != 0; if (bssid) memcpy(g_req.conn.bssid, bssid, 6); g_req.conn.has_pass = pass != 0; g_req.conn.pass_len = pass ? plen : 0; if (pass) memcpy(g_req.conn.pass, pass, plen); unlock(); return 0; }
-void nw_wifi_disconnect(void) { lock(); g_req.kind = REQ_DISCONNECT; unlock(); }
+  lock();
+  g_want_connect = 1;
+  g_want_disconnect = 0;
+  g_want_scan = 0;
+  g_conn_req.ssid_len = len; memset(g_conn_req.ssid, 0, 32); memcpy(g_conn_req.ssid, ssid, len);
+  g_conn_req.has_bssid = bssid != 0; if (bssid) memcpy(g_conn_req.bssid, bssid, 6);
+  g_conn_req.has_pass = pass != 0; g_conn_req.pass_len = pass ? plen : 0;
+  if (pass) memcpy(g_conn_req.pass, pass, plen);
+  unlock();
+  return 0; }
+void nw_wifi_disconnect(void) { lock(); g_want_disconnect = 1; g_want_connect = 0; unlock(); }
 void nw_wifi_status_get(struct nw_wifi_status *st) {
   memset(st, 0, sizeof *st);
   lock();
@@ -680,33 +694,60 @@ void nw_wifi_status_get(struct nw_wifi_status *st) {
   if (g_hw) for (int b = 0; b < NUM_NL80211_BANDS; b++) if (g_hw->wiphy->bands[b]) st->channels += g_hw->wiphy->bands[b]->n_channels;
   unlock(); }
 void nw_sta_run(void) {
-  int kind; struct connect_req conn = {}; u8 scan_ssid[32]; u8 scan_ssid_len = 0; int scan_directed = 0;
+  if (!g_vif) return;
+  int want_disc = 0, want_conn = 0, want_scan = 0;
+  struct connect_req conn = {}; u8 scan_ssid[32]; u8 scan_ssid_len = 0; int scan_directed = 0;
   u16 scan_freqs[MAX_SCAN_FREQS]; u8 scan_n_freqs = 0;
   lock();
-  kind = g_req.kind; g_req.kind = REQ_NONE;
-  if (kind == REQ_CONNECT) conn = g_req.conn;
-  else if (kind == REQ_SCAN) {
+  want_disc = g_want_disconnect; g_want_disconnect = 0;
+  want_conn = g_want_connect; g_want_connect = 0;
+  want_scan = g_want_scan; g_want_scan = 0;
+  if (want_conn) conn = g_conn_req;
+  if (want_scan) {
     scan_directed = g_scan_directed; scan_ssid_len = g_scan_ssid_len;
     if (scan_ssid_len) memcpy(scan_ssid, g_scan_ssid, scan_ssid_len);
     scan_n_freqs = g_scan_n_freqs;
     if (scan_n_freqs) memcpy(scan_freqs, g_scan_freqs, scan_n_freqs * sizeof(u16));
   }
   unlock();
-  if (g_vif) {
-    if (kind == REQ_DISCONNECT) {
-      g_connect_waits = 0;
-      if (C.state >= NW_STA_AUTH) { lx_cancel_delayed(&g_timer); teardown(0, 0); C.state = NW_STA_IDLE; }
-    } else if (kind == REQ_SCAN) {
-      do_scan(scan_directed ? scan_ssid : 0, scan_directed ? scan_ssid_len : 0,
-              scan_n_freqs ? scan_freqs : 0, scan_n_freqs);
-    } else if (kind == REQ_CONNECT && g_scan_running) {   /* the radio leaves the channel while it scans: the join waits for the scan's end */
+  if (want_disc) {
+    g_connect_waits = 0;
+    g_cancel_retried = 0;
+    if (C.state >= NW_STA_AUTH) { lx_cancel_delayed(&g_timer); teardown(0, 0); C.state = NW_STA_IDLE; }
+  }
+  if (want_conn) {
+    if (g_scan_running) {   /* the radio leaves the channel while it scans: the join waits for the scan's end */
       g_pending_conn = conn;
-      if (!g_connect_waits) { g_connect_waits = 1; lx_log(6, "wifi: join waits for the running scan, which is cancelled"); if (g_ops->cancel_hw_scan) g_ops->cancel_hw_scan(g_hw, g_vif); else g_scan_running = 0; }
-    } else if (kind == REQ_CONNECT) {
+      if (!g_connect_waits) {
+        g_connect_waits = 1; g_connect_wait_at = lx_now_ms(); g_cancel_retried = 0;
+        lx_log(4, "wifi: join waits for running scan (cancelling)");
+        if (g_ops->cancel_hw_scan) g_ops->cancel_hw_scan(g_hw, g_vif); else g_scan_running = 0;
+      }
+    } else {
+      g_connect_waits = 0; g_cancel_retried = 0;
       start_connect(&conn);
     }
-    if (g_connect_waits && !g_scan_running) { g_connect_waits = 0; start_connect(&g_pending_conn); }
-    if (C.state == NW_STA_UP || C.state >= NW_STA_AUTH) send_queued(); } }
+  }
+  if (g_connect_waits && g_scan_running) {
+    u64 waited = lx_now_ms() - g_connect_wait_at;
+    if (!g_cancel_retried && waited >= 200) {
+      g_cancel_retried = 1;
+      if (g_ops->cancel_hw_scan) g_ops->cancel_hw_scan(g_hw, g_vif);
+    } else if (waited >= 2000) {
+      lx_log(4, "wifi: scan cancel timed out after %llu ms, forcing join", (unsigned long long)waited);
+      g_scan_running = 0;
+    }
+  }
+  if (g_connect_waits && !g_scan_running) { g_connect_waits = 0; g_cancel_retried = 0; start_connect(&g_pending_conn); }
+  if (want_scan) {
+    if (g_connect_waits || want_conn || (C.state >= NW_STA_AUTH && C.state != NW_STA_UP)) {
+      if (g_ev.scan_done) g_ev.scan_done();
+    } else {
+      do_scan(scan_directed ? scan_ssid : 0, scan_directed ? scan_ssid_len : 0,
+              scan_n_freqs ? scan_freqs : 0, scan_n_freqs);
+    }
+  }
+  if (C.state == NW_STA_UP || C.state >= NW_STA_AUTH) send_queued(); }
 /* The firmware's beacon miss while connected is held for 5 s, the way the wireless stack probes the access point first: frames that still arrive
  * in that time keep the connection (a few missed beacons on a busy channel). */
 void nw_sta_link_lost(void) {
@@ -720,7 +761,7 @@ static void init_scan_fn(struct work_struct *w) {
   (void)w;
   if (C.state == NW_STA_IDLE && !g_scan_running && !g_connect_waits) {
     lock();
-    if (g_req.kind == REQ_NONE) { g_req.kind = REQ_SCAN; g_scan_directed = 0; g_scan_n_freqs = 0; }
+    if (!g_want_connect && !g_want_disconnect && !g_want_scan) { g_want_scan = 1; g_scan_directed = 0; g_scan_n_freqs = 0; }
     unlock();
   }
 }

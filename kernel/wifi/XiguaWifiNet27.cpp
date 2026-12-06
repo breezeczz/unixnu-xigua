@@ -214,7 +214,8 @@ void post_event(uint32_t code, const void *payload, size_t length) {
   msg.dv[0].data_ptr = name;
   msg.dv[1].data_length = static_cast<uint32_t>(length);
   msg.dv[1].data_ptr = const_cast<void *>(payload);
-  sheng_kev_post(&msg);
+  const int kr = sheng_kev_post(&msg);
+  if (kr != 0) log(4, "wifi-net: kev_post_msg failed code=%u len=%zu err=%d", code, length, kr);
 }
 // link state for the network configuration: the interface's flags and the stack's own link events
 void post_link(bool up) {
@@ -225,7 +226,8 @@ void post_link(bool up) {
   struct kev_msg msg; memset(&msg, 0, sizeof msg);
   msg.vendor_code = KEV_VENDOR_APPLE; msg.kev_class = KEV_NETWORK_CLASS; msg.kev_subclass = KEV_DL_SUBCLASS; msg.event_code = up ? KEV_DL_LINK_ON : KEV_DL_LINK_OFF;
   msg.dv[0].data_length = sizeof payload; msg.dv[0].data_ptr = &payload;
-  sheng_kev_post(&msg);
+  const int kr = sheng_kev_post(&msg);
+  if (kr != 0) log(4, "wifi-net: post_link kev_post_msg failed up=%u err=%d", up ? 1u : 0u, kr);
 }
 
 // ---- what the module tells us ----
@@ -273,6 +275,9 @@ void on_connect_done(int result) {
   __atomic_store_n(&gAssocResult, status, __ATOMIC_RELEASE);
   nw_wifi_status st = {};
   nw_wifi_status_get(&st);
+  log(4, "wifi-net: assoc done res=%d status=%u state=%u freq=%u rssi=%d ssid=%.*s",
+      result, status, st.state, st.freq_mhz, st.signal_dbm,
+      static_cast<int>(st.ssid_len <= 32 ? st.ssid_len : 32), reinterpret_cast<const char *>(st.ssid));
   join_event completed = {};
   memcpy(completed.history[0].bssid, st.bssid, sizeof(st.bssid));
   completed.history[0].rssi = st.signal_dbm;
@@ -291,7 +296,7 @@ void on_connect_done(int result) {
   }
 }
 void on_link_lost(int reason) {
-  log(6, "wifi-net: link lost: reason %d", reason);
+  log(4, "wifi-net: link lost: reason %d", reason);
   post_link(false);
   link_event ev; memset(&ev, 0, sizeof ev); ev.down = 1; ev.involuntary = 1; ev.reason = static_cast<uint32_t>(reason);
   post_event(kEvLinkChanged, &ev, sizeof ev);
@@ -418,6 +423,7 @@ int apple80211(bool set, apple80211req &rq) {
         __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE);
         gLastScanWasCached = false;
         scanCursorsResetAll();
+        __atomic_store_n(&gAssocResult, kAssocFailed, __ATOMIC_RELEASE);
         nw_wifi_disconnect();
         if (st.state >= NW_STA_AUTH) post_link(false);
       } else if (!prev) {
@@ -435,11 +441,12 @@ int apple80211(bool set, apple80211req &rq) {
       scanCursorResetPid(callerPid);
       // joining or joined: a scan takes the radio off channel for seconds and the access point's beacons and handshake frames are missed, so
       // the daemon gets the last results instead
-      if (st.state >= NW_STA_AUTH && nw_wifi_bss_count() > 0) {
+      const bool assocPending = __atomic_load_n(&gAssocResult, __ATOMIC_ACQUIRE) == kAssocPending;
+      if ((st.state >= NW_STA_AUTH || assocPending) && nw_wifi_bss_count() > 0) {
         if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
-        static unsigned answered; if (++answered <= 8 || answered % 64 == 0) log(6, "wifi-net: scan %u while joined: answered from the cache", answered);
+        static unsigned answered; if (++answered <= 8 || answered % 64 == 0) log(6, "wifi-net: scan %u while joining/joined: answered from the cache", answered);
         gLastScanWasCached = true;
-        __atomic_store_n(&gScanning, 1u, __ATOMIC_RELEASE); gResultsShown = 24; uint64_t at; clock_interval_to_deadline(150, kMillisecondScale, &at); thread_call_enter_delayed(gCachedScan, at); return 0; }
+        __atomic_store_n(&gScanning, 1u, __ATOMIC_RELEASE); gResultsShown = 64; uint64_t at; clock_interval_to_deadline(150, kMillisecondScale, &at); thread_call_enter_delayed(gCachedScan, at); return 0; }
       uint16_t freqs[64] = {};
       size_t n_freqs = 0;
       bool onlyUnsupported6G = false;
@@ -484,20 +491,29 @@ int apple80211(bool set, apple80211req &rq) {
         __atomic_store_n(&gScanning, 1u, __ATOMIC_RELEASE); gResultsShown = 24; uint64_t at; clock_interval_to_deadline(20, kMillisecondScale, &at); thread_call_enter_delayed(gCachedScan, at); return 0;
       }
       gLastScanWasCached = false;
-      __atomic_store_n(&gScanning, 1u, __ATOMIC_RELEASE); gResultsShown = 0;
+      static unsigned scanResultLogScans;
+      __atomic_store_n(&gScanning, 1u, __ATOMIC_RELEASE); gResultsShown = (++scanResultLogScans <= 2) ? 0 : 64;
       nw_wifi_scan_channels(ssidLength && ssidLength <= 32 ? ssid : nullptr, ssidLength <= 32 ? ssidLength : 0,
                             n_freqs ? freqs : nullptr, n_freqs);
       return 0; }
     case kAssociate: {
-      if (!gPower) return ENETDOWN;
-      if (rq.req_len != xigua_wifi::kAssociateSize16 && rq.req_len != xigua_wifi::kAssociateSize27)
+      if (!gPower) { log(4, "wifi-net: assoc rejected (power off)"); return ENETDOWN; }
+      if (rq.req_len != xigua_wifi::kAssociateSize16 && rq.req_len != xigua_wifi::kAssociateSize27) {
+        log(4, "wifi-net: assoc rejected bad len=%u", rq.req_len);
         return EINVAL;
+      }
       uint8_t wire[xigua_wifi::kAssociateSize27];
       xigua_wifi::Association association = {};
       const int error = copy_in(rq, wire, sizeof wire);
       const bool decoded = !error && xigua_wifi::decodeAssociation(wire, rq.req_len, association);
       (void)memset_s(wire, sizeof wire, 0, sizeof wire);
-      if (!decoded) return error ? error : EINVAL;
+      if (!decoded) {
+        log(4, "wifi-net: assoc decode failed err=%d len=%u", error, rq.req_len);
+        return error ? error : EINVAL;
+      }
+      log(4, "wifi-net: assoc req len=%u ssid=%.*s has_bssid=%u key_len=%u cipher=%u",
+          rq.req_len, static_cast<int>(association.ssid_length), reinterpret_cast<const char *>(association.ssid),
+          association.has_bssid ? 1u : 0u, association.key_length, association.key_cipher);
 
       __atomic_store_n(&gAssocResult, kAssocPending, __ATOMIC_RELEASE);
       gKeyed = association.key_length != 0;
@@ -506,12 +522,13 @@ int apple80211(bool set, apple80211req &rq) {
           gKeyed ? association.key : nullptr, association.key_length);
       (void)memset_s(&association, sizeof association, 0, sizeof association);
       if (status != 0) {
+        log(4, "wifi-net: nw_wifi_connect rejected status=%d", status);
         __atomic_store_n(&gAssocResult, kAssocFailed, __ATOMIC_RELEASE);
         return EINVAL;
       }
       return 0;
     }
-    case kDisassociate: case kDeauth: log(6, "wifi-net: leave"); nw_wifi_disconnect(); post_link(false); return 0;
+    case kDisassociate: case kDeauth: log(4, "wifi-net: leave"); __atomic_store_n(&gAssocResult, kAssocFailed, __ATOMIC_RELEASE); nw_wifi_disconnect(); post_link(false); return 0;
     case kScanCacheClear: case kLocale: case kCountryCode: case kPowerSave: case kAuthType: case kCipherKey: case kEventFilter: return 0;
     default: return EOPNOTSUPP;
     }

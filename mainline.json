@@ -25,10 +25,10 @@
       "sha256": "ccc8bdeeee4fd8e4c3be68e8fc832626828a7e375836264919858533fb506a67",
       "bytes": 57370976
     },
-    "native_kernel_sha256": "11da66120707648ccd2572d5e6f99109f8c92a5fa2e40d6bbdb8f8ac6f594ddb",
-    "strict_prelink_fileset_sha256": "b0d4befc718d42d05fa1b48df9824042f551b3f37e3e853907e1727e876a6a38",
-    "stage2_boot_image_sha256": "9d57bac2c14d6e21c77881927aeb368b6141a92dce09cb71ebf8a2739e0beb5d",
-    "stage5_boot_image_sha256": "cd713854237342a67d9fda7ba92ed165ed0a5e29ae6ff495776563659337de3b"
+    "native_kernel_sha256": "8fc348bb818fd2be2b428dd4a8e0a41f8848c89e991e56de4ffd88f26be78b0f",
+    "strict_prelink_fileset_sha256": "f194b24c3155e216e0ddd10f2a5cce67277df778f98107ea31852d1e1548b1fa",
+    "stage2_boot_image_sha256": "a505f36824f9ba41212338b1f994d119dbf2176383cf2b1f7c37eaf6e8c7157a",
+    "stage5_boot_image_sha256": "ae04d38e0540c0f63d1628b77bfd48083c24ea3db5a572648354a85974f9dbb2"
   },
   "gpu_sources": {
     "UniXNU": "f383c9fad229bee0e9b2161fd05c6eaf78bc858e",
