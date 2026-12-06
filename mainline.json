@@ -24,7 +24,11 @@
     "packed_kernel": {
       "sha256": "ccc8bdeeee4fd8e4c3be68e8fc832626828a7e375836264919858533fb506a67",
       "bytes": 57370976
-    }
+    },
+    "native_kernel_sha256": "11da66120707648ccd2572d5e6f99109f8c92a5fa2e40d6bbdb8f8ac6f594ddb",
+    "strict_prelink_fileset_sha256": "b0d4befc718d42d05fa1b48df9824042f551b3f37e3e853907e1727e876a6a38",
+    "stage2_boot_image_sha256": "9d57bac2c14d6e21c77881927aeb368b6141a92dce09cb71ebf8a2739e0beb5d",
+    "stage5_boot_image_sha256": "cd713854237342a67d9fda7ba92ed165ed0a5e29ae6ff495776563659337de3b"
   },
   "gpu_sources": {
     "UniXNU": "f383c9fad229bee0e9b2161fd05c6eaf78bc858e",
@@ -167,5 +171,7 @@
     "function": "getdirentries_common",
     "scope": "root SystemOS-over-OS Cryptex MNT_UNION (VROOT + MNT_ROOTFS) only",
     "restores": "CoreImage.framework lower-OS Info.plist and 6 ci_*.metallib libraries for Settings icons while preserving non-root HAL overlay single-load semantics"
-  }
+  },
+  "date": "2026-12-06",
+  "summary": "iOS 27.0.1 (24A446) Route 3 NativeMetal + Triple-Camera + Baseband 5G Data/AP-IMS/Carrier Name + Wi-Fi Passive 11d CN Unlock & 70x Fast Scan + Instant 1-Press Power Wake"
 }

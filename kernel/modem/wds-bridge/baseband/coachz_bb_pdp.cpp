@@ -69,6 +69,13 @@ static void bb_pdp_unplumb(ifnet_t ifp, protocol_family_t f)
 static errno_t bb_pdp_ioctl(ifnet_t ifp, unsigned long cmd, void *data)
 {
   switch (cmd) {
+    case SIOCGIFDEVMTU: {
+      auto *ifr = static_cast<ifreq *>(data);
+      ifr->ifr_devmtu.ifdm_current = ifnet_mtu(ifp);
+      ifr->ifr_devmtu.ifdm_min = 1280;
+      ifr->ifr_devmtu.ifdm_max = CBP_MTU;
+      return 0;
+    }
     case SIOCSIFMTU: {
       const int mtu = static_cast<ifreq *>(data)->ifr_mtu;
       if (mtu < 1280 || (uint32_t)mtu > CBP_MTU) return EINVAL;
@@ -146,9 +153,12 @@ static void bb_pdp_init()
   printf("COACHZ pdp: proto plumbers registered inet=%d inet6=%d\n", plumb4, plumb6);
   for (uint32_t i = 0; i < CBP_INTERFACES; i++) {
     auto *p = &bb_pdp_ifaces[i];
+    char uniqueid[16];
+    snprintf(uniqueid, sizeof(uniqueid), "pdp_ip%u", i);
     ifnet_init_eparams init = {};
     init.ver = IFNET_INIT_CURRENT_VERSION; init.len = sizeof init;
-    init.flags = IFNET_INIT_NX_NOAUTO;
+    init.uniqueid = uniqueid; init.uniqueid_len = static_cast<uint32_t>(strlen(uniqueid));
+    init.flags = 0;
     init.sndq_maxlen = kBbPdpQueueLimit;
     init.name = "pdp_ip"; init.unit = i;
     init.family = IFNET_FAMILY_CELLULAR; init.type = IFT_CELLULAR; init.softc = p;

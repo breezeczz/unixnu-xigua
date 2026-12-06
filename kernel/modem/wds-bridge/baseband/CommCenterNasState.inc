@@ -1047,6 +1047,7 @@ bool bb_nas_state_reply(const cbq_result &r, uint32_t node, uint32_t peer, const
         o.syspref_set_pending = false;
         o.syspref_applied = true;
         o.due = now;
+        printf("XIGUA NAS syspref set: sub=%u err=%u time_ms=%u\n", sub, cbd_error(sdu, bytes), now);
     } else if (o.opname_pending && message == kNasGetPlmnName && transaction == o.serial) {
         o.opname_pending = false;
         const unsigned err = cbd_error(sdu, bytes);

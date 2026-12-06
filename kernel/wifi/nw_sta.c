@@ -51,6 +51,32 @@ static int g_scan_running; static int g_connect_waits; static int g_scan_directe
 #define MAX_SCAN_FREQS 64
 static u16 g_scan_freqs[MAX_SCAN_FREQS]; static u8 g_scan_n_freqs;
 static u64 g_scan_start_ms;
+static u8 g_reg_cc[2];
+
+extern void ath12k_xigua_apply_country(struct ieee80211_hw *hw, const u8 alpha2[2]);
+
+static void apply_country_from_scan(void) {
+  if (!g_hw || g_reg_cc[0]) return;
+  u8 cc[2] = { 0, 0 };
+  int best = -200;
+  lock();
+  for (int i = 0; i < g_nbss; i++) {
+    const struct bss *b = &g_bss[i];
+    if (b->signal <= best) continue;
+    for (unsigned o = 0; o + 2 <= b->ie_len && o + 2 + b->ie[o + 1] <= b->ie_len; o += 2 + b->ie[o + 1]) {
+      if (b->ie[o] == 7 && b->ie[o + 1] >= 2 &&
+          b->ie[o + 2] >= 'A' && b->ie[o + 2] <= 'Z' &&
+          b->ie[o + 3] >= 'A' && b->ie[o + 3] <= 'Z') {
+        cc[0] = b->ie[o + 2]; cc[1] = b->ie[o + 3]; best = b->signal; break;
+      }
+    }
+  }
+  unlock();
+  if (cc[0] && cc[1]) {
+    g_reg_cc[0] = cc[0]; g_reg_cc[1] = cc[1];
+    ath12k_xigua_apply_country(g_hw, cc);
+  }
+}
 
 static void tx_frame(struct sk_buff *skb);
 static void connect_done(int res);
@@ -141,6 +167,7 @@ void nw_sta_scan_done(bool aborted) {
   u64 elapsed = g_scan_start_ms ? (lx_now_ms() - g_scan_start_ms) : 0;
   g_scan_running = 0; nw_wifi_stats.scans++; nw_wifi_stats.stage = 6;
   lx_log(6, "wifi: scan %u finished%s in %llu ms, %u networks", nw_wifi_stats.scans, aborted ? " (aborted)" : "", (unsigned long long)elapsed, nw_wifi_stats.bss_seen);
+  if (!aborted) apply_country_from_scan();
   if (C.state == NW_STA_SCANNING) C.state = NW_STA_IDLE;
   if (g_ev.scan_done) g_ev.scan_done(); }
 

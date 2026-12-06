@@ -334,10 +334,25 @@ static void bb_pdp_note(uint32_t local_port, uint32_t cid, uint32_t channel, con
     bb_pdp_owners[slot] = owner;
   }
   cbp_client &c = bb_pdp_clients[slot];
-  if (cbp_observe(&c, sdu, n))
+  if (cbp_observe(&c, sdu, n)) {
+    const uint16_t msg = cbd_rd16(sdu + 3);
     printf("COACHZ pdp: WDS type %u message 0x%x txn %u mux %u family %u active %u error %u address-fields %u\n",
-      sdu[0], cbd_rd16(sdu + 3), cbd_rd16(sdu + 1), c.mux, c.family, c.active,
+      sdu[0], msg, cbd_rd16(sdu + 1), c.mux, c.family, c.active,
       sdu[0] == 2 ? cbd_error(sdu, n) : 0, c.settings);
+    if (sdu[0] == 0u && msg == 0x0020u) {
+      uint32_t plen = 0, alen = 0;
+      const uint8_t *prof = cbd_find(sdu, n, 0x31u, &plen);
+      const uint8_t *apn = cbd_find(sdu, n, 0x14u, &alen);
+      char apn_buf[48] = "-";
+      if (apn && alen) {
+        const uint32_t copy = alen < sizeof(apn_buf) - 1u ? alen : sizeof(apn_buf) - 1u;
+        for (uint32_t k = 0; k < copy; ++k) apn_buf[k] = (apn[k] >= 0x20 && apn[k] < 0x7f) ? static_cast<char>(apn[k]) : '?';
+        apn_buf[copy] = '\0';
+      }
+      printf("XIGUA WDS start: cid=%u mux=%u fam=%u prof=%u apn_len=%u apn=%s time_ms=%u\n",
+             cid, c.mux, c.family, (prof && plen >= 1u) ? prof[0] : 0u, alen, apn_buf, bb_now_ms());
+    }
+  }
 }
 
 static void bb_sim_request(const struct cbq_result &r, const uint8_t *sdu);
@@ -1696,6 +1711,12 @@ extern "C" int coachz_baseband_qrtr(uint32_t dst_port, uint32_t src_node, uint32
     const uint32_t csim_len = (r.service == CBE_SVC_UIM && uim_len <= sizeof bb_csim_fix)
       ? xigua_uim_strip_csim_when_usim_ready(r.service, uim_src, uim_len, bb_csim_fix, sizeof bb_csim_fix, &csim_stripped)
       : 0u;
+    if (csim_len && csim_stripped) {
+      static unsigned csim_logs;
+      if (csim_logs++ < 16)
+        printf("XIGUA UIM: stripped %d CSIM/RUIM app(s) on host-bound msg=0x%x new_bytes=%u\n",
+               csim_stripped, cbd_rd16(uim_src + 3), csim_len);
+    }
     uint32_t serial_bytes=0;
     const uint8_t *serial=(csim_len || fixed || mapped!=sdu)?nullptr:bb_xigua_serial_fix(r,sdu,size,&serial_bytes);
     if (serial) {

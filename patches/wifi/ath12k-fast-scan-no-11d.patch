@@ -58,3 +58,39 @@
  	arg->repeat_probe_time = 0;
  	arg->probe_spacing_time = 0;
  	arg->idle_time = 0;
+--- a/drivers/net/wireless/ath/ath12k/core.c
++++ b/drivers/net/wireless/ath/ath12k/core.c
+@@ -1549,9 +1549,33 @@
+ 			ath12k_warn(ar->ab,
+ 				    "pdev id %d failed set current country code: %d\n",
+ 				    i, ret);
++		else
++			lx_log(6, "wifi: firmware regulatory country applied -> %c%c", arg.alpha2[0], arg.alpha2[1]);
+ 	}
+ }
+ 
++void ath12k_xigua_apply_country(struct ieee80211_hw *hw, const u8 alpha2[2])
++{
++	struct ath12k_hw *ah = ath12k_hw_to_ah(hw);
++	struct ath12k *ar = ah ? ath12k_ah_to_ar(ah, 0) : NULL;
++	struct ath12k_base *ab;
++
++	if (!ar || !ar->ab)
++		return;
++	ab = ar->ab;
++	spin_lock_bh(&ab->base_lock);
++	if (ab->new_alpha2[0] == alpha2[0] && ab->new_alpha2[1] == alpha2[1]) {
++		spin_unlock_bh(&ab->base_lock);
++		return;
++	}
++	ab->new_alpha2[0] = alpha2[0];
++	ab->new_alpha2[1] = alpha2[1];
++	spin_unlock_bh(&ab->base_lock);
++	ah->regd_updated = false;
++	lx_log(6, "wifi: regulatory country learned from beacon 11d IE -> %c%c", alpha2[0], alpha2[1]);
++	queue_work(ab->workqueue, &ab->update_11d_work);
++}
++
+ static void ath12k_core_post_reconfigure_recovery(struct ath12k_base *ab)
+ {
+ 	struct ath12k_hw_group *ag = ab->ag;
