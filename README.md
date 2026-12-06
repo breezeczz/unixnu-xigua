@@ -4,7 +4,12 @@
 
 ## 当前主线
 
-2026-12-06 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal + 120 Hz 桌面/应用启动流畅度根因修复 + 原生三摄与闪光灯**（内核 `e4d3cf72`，`NativeAdrenoMetal` CDHash `afc6bebe`），使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。
+2026-12-06 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal + 跨重启 LaunchServices/IconServices 缓存持久化 + 120 Hz 桌面/应用启动流畅度根因修复 + 原生三摄与闪光灯**（内核 `5a74a800`，`NativeAdrenoMetal` CDHash `afc6bebe`），使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。
+
+- **根治每次开机图标加载慢与 `com.apple.IconsCache` 失效（[bindfs-stable-fsid-uuid-and-ls-store-persist.patch](patches/xnu/bindfs-stable-fsid-uuid-and-ls-store-persist.patch)）**：
+  - 根因：`bsd/miscfs/bindfs/bind_vfsops.c` 此前通过全局递增 `vfs_getnewfsid` 分配易变 `f_fsid` 且未实现 `ATTR_VOL_UUID`，一旦其他只读 overlay 数量变化导致 `/private/preboot/Cryptexes/OS/System` 的 `f_fsid` 偏移，复用旧 `.csstore` 会令 Safari WebKit 扩展查询报 `-10814`；为此旧补丁每逢开机无条件删除两份 LaunchServices `.csstore`（`ls=2`），而 `IconServices` 通过 `lsDatabaseUUID` 校验 `com.apple.IconsCache`，导致每次开机全部桌面与设置图标缓存 100% 失效并在 GPU 上重绘；
+  - 根因修复：为启动期 `bindfs` 挂载点按 `f_mntonname` 分配确定性 `f_fsid` 与持久化 RFC-4122 `ATTR_VOL_UUID`，并在 `kern_exec.c` `native_ls_store_drop()` 恢复 `ls-store-rebuilt-3` 跨重启复用（保留 Stage 2 非 AppCryptex 自愈与 `x27-ls-refresh=1` 强制重建开关）；
+  - 实机连续启动验证（`ls=-2`）：开机 90 s 内 GPU 作业数由 `2,206` 降至 **`645`（`-70.8%`）**、BO 导入由 `965` 降至 **`255`（`-73.6%`）**、`t=60s` 耗时 `> 8 ms` 作业由 `39` 降至 **`5`（`-87.2%`）**、启动阶段最长围栏等待由 `163.4 ms` 降至 **`9.0 ms`（`-94.5%`）**，解锁瞬间主屏与设置全部图标即刻呈现，且 Safari 正常拉起 `WebKit.GPU` 扩展（`0` `-10814` 回归）。
 
 - **iOS 27 桌面动画与应用启动卡顿根因修复（真机 7 轮 `--perf-bench` 实测验证）**：
   - **彻底根除 GPU 抢占切换挂起（`[adreno recovery] hang #1 reason=2`，原引发 `1.55 s` 冻结）**：定位到 outgoing ring 在 `RPTR == WPTR` 停泊瞬间写 `CP_CONTEXT_SWITCH_CNTL = 0x341` 会让 Adreno 740 SQE 漏采 `STOP` 上升沿；在 `NativeAdrenoPreempt::rearm()` 中清零 `PreemptCntl` 并重写 `SMMU_INFO`/`RESTORE_ADDR` 后重新产生 `0 -> 0x341` 上升沿配合 `RM6_DIRECT_RENDER` + `CP_CONTEXT_SWITCH_YIELD` 轻推，实测 `412/412` 次抢占 100% 完成、`0` GPU hang、`0` 冻结；
@@ -83,6 +88,7 @@
   - `kernel/usb/`：Stage 5 离线基带启动修复与 USB CDC 调试通道。
 - [patches/gpu-frontend/](patches/gpu-frontend/)：面向 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`b17c4b77`）的 xigua iOS 27 增量补丁（`native-metal-xigua-ios27.patch`）及 arm64e LLVM IR PAC 认证工具（`xigua_rust_arm64e.cpp`），构建单一零 Vulkan `NativeAdrenoMetal.bundle` 以独立只读 GPU addon 挂载加载。
 - [patches/mediacapture/](patches/mediacapture/)：独立只读挂载的 `ISP.mediacapture` FigCapture provider 插件源码（连接 `AppleCamera` 内核驱动与原装相机 App，不改动任何 Apple 原装用户态文件）。
+- [patches/xnu/](patches/xnu/)：XNU VFS/内核补丁（含 `bindfs-stable-fsid-uuid-and-ls-store-persist.patch` 确定性 `bindfs` `f_fsid`/`ATTR_VOL_UUID` 与跨重启 `.csstore` 持久化修复）。
 - [mainline.json](mainline.json)：上游修订、硬件配置参数与选定主线构建产物的 SHA-256。
 - 许可证见 [LICENSE](LICENSE) 及 [LICENSES/](LICENSES/)（包含 `ShengUfs`、`NativeAdreno` MIT 与 `NativeMetal` MIT 许可声明）。各源码文件保留其 SPDX 标记。
 

@@ -1,7 +1,7 @@
 {
-  "selected_at": "2026-12-06T07:50:00Z",
+  "selected_at": "2026-12-06T09:00:00Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal + 120 Hz desktop/app-launch stutter root-cause fix + Triple-Camera & PM8550 Flash/Torch mainline (upstream UniXNU f383c9fa + Adreno740 a8a41de8 16 KiB + Method 21 SubmitManifestFlex + PreemptCntl 0->0x341 rearm eliminating hang reason=2 + sheng-gpu-preempt=1 foreground Ring-0 priority + batched VM_WIMG_WCOMB display swapchain promotion slashing dc civac 52.17->0.33 GB / 1593->82 ms + 12/8 ms CPU/GPU DVFS kernel e4d3cf72, breezeczz/NativeMetal main @ fca69623 on UniXNU/NativeMetal 2077 @ b17c4b77 with A740 1x sysmem default + small-texture/event 256 KiB slab + WC shared RT IOSurfaces, native SM8550 Triple-Camera + PM8550 Flash/Torch + ISP.mediacapture, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
+  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal + persistent LaunchServices/IconServices cache (deterministic boot bindfs f_fsid + ATTR_VOL_UUID, ls=-2 consecutive-boot preservation) + 120 Hz desktop/app-launch stutter root-cause fix + Triple-Camera & PM8550 Flash/Torch mainline (upstream UniXNU f383c9fa + Adreno740 a8a41de8 16 KiB + Method 21 SubmitManifestFlex + PreemptCntl 0->0x341 rearm eliminating hang reason=2 + sheng-gpu-preempt=1 foreground Ring-0 priority + batched VM_WIMG_WCOMB display swapchain promotion + 12/8 ms CPU/GPU DVFS kernel 5a74a800, breezeczz/NativeMetal main @ fca69623 on UniXNU/NativeMetal 2077 @ b17c4b77 with A740 1x sysmem default + small-texture/event 256 KiB slab + WC shared RT IOSurfaces, native SM8550 Triple-Camera + PM8550 Flash/Torch + ISP.mediacapture, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,19 +10,19 @@
   },
   "artifacts": {
     "boot_image": {
-      "sha256": "caa06dd4a08c0fa21f4dd0068b68844a4fdff1ebc1ffc10657eec2643e5554de",
+      "sha256": "df063d9eef40de3fc06202a3002ed455b589894efd9be9c584974ef3f7c4ca64",
       "bytes": 76861440
     },
     "prelinked_kernel": {
-      "sha256": "e4d3cf72110219c847de643cfa59a6c0f78ad1a41e984633a7a77fef47e8f667",
+      "sha256": "5a74a8005c38e6b07add1811af8de0e1509da52b9070c7ef7fcd072a1e26e638",
       "bytes": 116260864
     },
     "native_kernel": {
-      "sha256": "80da6eb498aafa75ff2df1e7bf6e7f5c5f2e8bc7b33252dc9bc63be214c36ba6",
-      "bytes": 42808952
+      "sha256": "de87706a39cad9ff276ebbac66400d9fa0eaf412a3d8bc74b0a490df76c14d2e",
+      "bytes": 42809216
     },
     "packed_kernel": {
-      "sha256": "07a1dffb831f6873ebcdf9573e2dabeb57a68d19426f1ba4231592ac5d531b8e",
+      "sha256": "b448bd60e66ebe92e91d4f97c97bd3abb477babc1044db5b3fb9fed801be607b",
       "bytes": 57399632
     }
   },

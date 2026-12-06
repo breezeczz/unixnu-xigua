@@ -43,3 +43,5 @@
 !/patches/mediacapture/
 !/patches/mediacapture/*.c
 !/patches/mediacapture/*.h
+!/patches/xnu/
+!/patches/xnu/*.patch
