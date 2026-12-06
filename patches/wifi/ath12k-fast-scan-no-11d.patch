@@ -1,0 +1,60 @@
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -5532,7 +5532,7 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = wait_for_completion_timeout(&ar->scan.started, 1 * HZ);
++	ret = wait_for_completion_timeout(&ar->scan.started, 3 * HZ);
+ 	if (ret == 0) {
+ 		ret = ath12k_scan_stop(ar);
+ 		if (ret)
+@@ -5914,7 +5914,7 @@
+ 		kfree(arg);
+ 	}
+ 
+-	if (ar->state_11d == ATH12K_11D_PREPARING &&
++	if (0 && !ret && ar->state_11d == ATH12K_11D_PREPARING &&
+ 	    ahvif->vdev_type == WMI_VDEV_TYPE_STA &&
+ 	    ahvif->vdev_subtype == WMI_VDEV_SUBTYPE_NONE)
+ 		ath12k_mac_11d_scan_start(ar, arvif->vdev_id);
+@@ -10317,6 +10317,9 @@
+ 
+ 	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
+ 
++	/* Disabled on xigua: world regdb is preloaded and per-scan 11D
++	 * offload added a 4.88 s all-band stall to every scan. */
++	goto fin;
+ 	if (ar->regdom_set_by_user)
+ 		goto fin;
+ 
+@@ -10615,7 +10618,7 @@
+ 			goto err_peer_del;
+ 		}
+ 
+-		if (test_bit(WMI_TLV_SERVICE_11D_OFFLOAD, ab->wmi_ab.svc_map) &&
++		if (0 && test_bit(WMI_TLV_SERVICE_11D_OFFLOAD, ab->wmi_ab.svc_map) &&
+ 		    ahvif->vdev_type == WMI_VDEV_TYPE_STA &&
+ 		    ahvif->vdev_subtype == WMI_VDEV_SUBTYPE_NONE) {
+ 			reinit_completion(&ar->completed_11d_scan);
+--- a/drivers/net/wireless/ath/ath12k/wmi.c
++++ b/drivers/net/wireless/ath/ath12k/wmi.c
+@@ -2461,13 +2461,14 @@
+ 	/* setup commonly used values */
+ 	arg->scan_req_id = 1;
+ 	arg->scan_priority = WMI_SCAN_PRIORITY_LOW;
+-	arg->dwell_time_active = 50;
++	arg->dwell_time_active = 30;
+ 	arg->dwell_time_active_2g = 0;
+-	arg->dwell_time_passive = 150;
++	arg->dwell_time_passive = 105;
+ 	arg->dwell_time_active_6g = 70;
+ 	arg->dwell_time_passive_6g = 70;
+-	arg->min_rest_time = 50;
+-	arg->max_rest_time = 500;
++	arg->min_rest_time = 25;
++	arg->max_rest_time = 100;
++	arg->adaptive_dwell_time_mode = WMI_SCAN_DWELL_MODE_CONSERVATIVE;
+ 	arg->repeat_probe_time = 0;
+ 	arg->probe_spacing_time = 0;
+ 	arg->idle_time = 0;

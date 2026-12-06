@@ -52,6 +52,16 @@ static const unsigned char descriptor[]={
     0x75,0x01,0x95,0x04,0x81,0x02,
     0x75,0x04,0x95,0x01,0x81,0x03,0xc0
 };
+// Consumer Control Application collection (0x0C / 0x01) for built-in physical
+// Power/Volume buttons: matches real iPhone hardware button services so
+// backboardd routes Report 2 to BKButtonHIDEventProcessor instead of treating
+// the power button as an external boot keyboard (0x01 / 0x06).
+static const unsigned char powerKeyDescriptor[]={
+    0x05,0x0c,0x09,0x01,0xa1,0x01,0x85,0x02,
+    0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,
+    0x75,0x01,0x95,0x04,0x81,0x02,
+    0x75,0x04,0x95,0x01,0x81,0x03,0xc0
+};
 // Report 3: ten-finger Touch Screen collection (Tip Switch, Touch Valid, Contact Identifier, X, Y per finger, then Contact Count).
 // Touch Valid (0x47) is the finger confidence: IOHIDEventDriver turns a finger transducer whose value is 0 into a hand (palm), which
 // multi-finger and system edge gestures ignore, so every finger, down or lifting, sends 1.
@@ -258,6 +268,8 @@ class NativeHidInput : public IOHIDDevice {
     uint8_t previousKeySample=0;
     bool previousKeySampleValid=false;
     uint8_t keysPressed=0;
+    uint64_t keyPressStartTicks[4]={};
+    uint8_t keyReleaseSamples[4]={};
     bool homeTestHeld=false;
     bool powerTestHeld=false;
     IOTimerEventSource *powerTestReleaseTimer=nullptr;
@@ -437,10 +449,15 @@ class NativeHidInput : public IOHIDDevice {
         self->retryPowerReport=result!=kIOReturnSuccess;
         return result;
     }
+    static void schedulePowerPoll(IOTimerEventSource *source, uint32_t ms) {
+        AbsoluteTime interval = 0;
+        nanoseconds_to_absolutetime(static_cast<uint64_t>(ms) * NSEC_PER_MSEC, &interval);
+        source->setTimeout(kIOTimeOptionsWithLeeway, interval, 0);
+    }
     void pollPowerKey(IOTimerEventSource *source) {
         if (!powerInputActive || __atomic_load_n(&system_inshutdown,__ATOMIC_ACQUIRE)) return;
         if (!hasEventDriverCached()) {
-            source->setTimeoutMS(250);
+            schedulePowerPoll(source, 100);
             return;
         }
         uint8_t sample = 0;
@@ -451,16 +468,15 @@ class NativeHidInput : public IOHIDDevice {
                 ++powerReadErrors;
                 IOLog("XIGUA27 PWRKEY: PON read result=%d\n",result);
             }
-            source->setTimeoutMS(250);
+            schedulePowerPoll(source, 16);
             return;
         }
         sample &= XiguaPmicPowerKey27::kAllKeysMask;
 
-        // Require two consecutive matching samples per key. An initially held key must first be released.
+        // Require two consecutive released samples to arm each key at boot so a held key never misfires.
         if (previousKeySampleValid) {
-            const uint8_t stableMask = static_cast<uint8_t>(~(previousKeySample ^ sample) & XiguaPmicPowerKey27::kAllKeysMask);
-            if (stableMask) {
-                const uint8_t newlyReleased = static_cast<uint8_t>(stableMask & ~sample);
+            const uint8_t newlyReleased = static_cast<uint8_t>((~previousKeySample & ~sample) & XiguaPmicPowerKey27::kAllKeysMask);
+            if (newlyReleased) {
                 keysArmedMask = static_cast<uint8_t>(keysArmedMask | newlyReleased);
                 if (!powerArmedLogged && (keysArmedMask & XiguaPmicPowerKey27::kKeyPower)) {
                     powerArmedLogged = true;
@@ -474,17 +490,45 @@ class NativeHidInput : public IOHIDDevice {
                     IOLog("XIGUA27 KEYS: armed mask=0x%x (pwr=1 volup=1 voldn=%u)\n",
                           unsigned(keysArmedMask), unsigned(powerKey.hasVolumeDown()));
                 }
-                const uint8_t activeMask = static_cast<uint8_t>(stableMask & keysArmedMask);
-                const uint8_t nextPressed = static_cast<uint8_t>((keysPressed & ~activeMask) | (sample & activeMask));
-                if (keysPressed != nextPressed || retryPowerReport) {
-                    keysPressed = nextPressed;
-                    retryPowerReport = submitKeysReport(keysPressed) != kIOReturnSuccess;
+            }
+        }
+
+        // Once armed: detect press on the very first pressed sample (zero dropped quick taps),
+        // require >= 32 ms minimum press hold + 2 consecutive released samples (16 ms) to release.
+        uint64_t nowTicks = 0;
+        clock_get_uptime(&nowTicks);
+        uint64_t minHoldTicks = 0;
+        nanoseconds_to_absolutetime(32ULL * NSEC_PER_MSEC, &minHoldTicks);
+        uint8_t nextPressed = keysPressed;
+        static constexpr uint8_t kKeyBits[3] = {
+            XiguaPmicPowerKey27::kKeyPower,
+            XiguaPmicPowerKey27::kKeyVolumeUp,
+            XiguaPmicPowerKey27::kKeyVolumeDown,
+        };
+        for (unsigned idx = 0; idx < 3; ++idx) {
+            const uint8_t bit = kKeyBits[idx];
+            if (!(keysArmedMask & bit)) continue;
+            if (sample & bit) {
+                keyReleaseSamples[idx] = 0;
+                if (!(nextPressed & bit)) {
+                    nextPressed = static_cast<uint8_t>(nextPressed | bit);
+                    keyPressStartTicks[idx] = nowTicks;
+                }
+            } else if (nextPressed & bit) {
+                if (keyReleaseSamples[idx] < 255) ++keyReleaseSamples[idx];
+                if (keyReleaseSamples[idx] >= 2 && (nowTicks - keyPressStartTicks[idx]) >= minHoldTicks) {
+                    nextPressed = static_cast<uint8_t>(nextPressed & ~bit);
+                    keyReleaseSamples[idx] = 0;
                 }
             }
         }
+        if (keysPressed != nextPressed || retryPowerReport) {
+            keysPressed = nextPressed;
+            retryPowerReport = submitKeysReport(keysPressed) != kIOReturnSuccess;
+        }
         previousKeySample = sample;
         previousKeySampleValid = true;
-        source->setTimeoutMS(15);
+        schedulePowerPoll(source, 8);
     }
 #endif
     bool hasEventDriverCached() {
@@ -493,7 +537,10 @@ class NativeHidInput : public IOHIDDevice {
             eventDriverFound=driver!=nullptr;
             if(driver && (touchEnabled || touchOnly))edge::install(driver);
 #if defined(XIGUA27_PHYSICAL_HID) && XIGUA27_PHYSICAL_HID
-            if(driver && powerKeyOnly) IOLog("XIGUA27 PWRKEY: IOHIDEventDriver matched\n");
+            if(driver && powerKeyOnly) {
+                const OSMetaClass *mc = driver->getMetaClass();
+                IOLog("XIGUA27 PWRKEY: IOHIDEventDriver matched (%s)\n", mc ? mc->getClassName() : "unknown");
+            }
             if(driver && !powerKeyOnly)native_hid_input_observed(7,0);
 #endif
         }
@@ -571,6 +618,7 @@ public:
         unsigned char combined[sizeof(descriptor)+sizeof(touchDescriptor)];
         size_t size;
         if(touchOnly){size=sizeof(touchDescriptor);memcpy(combined,touchDescriptor,size);}
+        else if(powerKeyOnly){size=sizeof(powerKeyDescriptor);memcpy(combined,powerKeyDescriptor,size);}
         else{
             size=sizeof(descriptor);memcpy(combined,descriptor,size);
             if(touchEnabled){memcpy(combined+size,touchDescriptor,sizeof(touchDescriptor));size+=sizeof(touchDescriptor);}
@@ -610,8 +658,15 @@ public:
         if (!powerKeyOnly) {
             setProperty("OfflineInputProbe",true);
             native_hid_input_observed(2,0);
+            timer->setTimeoutMS(1000);
+        } else {
+#if defined(XIGUA27_PHYSICAL_HID) && XIGUA27_PHYSICAL_HID
+            schedulePowerPoll(timer, 50);
+#else
+            timer->setTimeoutMS(1000);
+#endif
         }
-        timer->setTimeoutMS(1000);return true;
+        return true;
     }
     void stop(IOService *provider) override {
         if(inputLoop)inputLoop->runAction(&NativeHidInput::closeTouchAction,this);

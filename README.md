@@ -4,7 +4,12 @@
 
 ## 当前主线
 
-2026-12-06 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal + 跨重启 LaunchServices/IconServices 缓存持久化 + 120 Hz 桌面/应用启动流畅度根因修复 + 原生三摄与闪光灯**（内核 `5a74a800`，`NativeAdrenoMetal` CDHash `afc6bebe`），使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。
+2026-12-06 选定的主线为 **iOS 27.0.1（24A446）Stage 5 · Route 3 Zero-Vulkan NativeMetal + 运营商名称/极速 Wi-Fi 扫描/电源键单按秒亮屏根因修复 + 跨重启 LaunchServices/IconServices 缓存持久化 + 120 Hz 桌面/应用启动流畅度修复 + 原生三摄与闪光灯**（内核 `e6baec9c`，`NativeAdrenoMetal` CDHash `afc6bebe`），使用 arm64e、16 KiB CPU 页、8 核和 8 GiB 内存，完全保留 Apple 原装 OS / SystemOS / Data 镜像与封印系统卷（零 Apple 用户态修改）。
+
+- **根治状态栏/锁屏不显示运营商名称、Wi-Fi 扫描慢与锁屏后电源键亮屏不灵敏**：
+  - **状态栏运营商名称显示（`kernel/modem/wds-bridge/baseband/`）**：修复 `coachz_bb_data.h` 中仅插卡槽 2（`s0=0, s1=1`）时遗漏 `CBD TLV 0x4f`（`CBD_PROVISIONED`）的缺陷，并在 `CommCenterNasState.inc` 完整保留 AP-IMS 路由的同时恢复 `QMI_NAS_GET_PLMN_NAME (0x0044)` 主动查询与 `0x0040` 运营商名称指示转发；实机验证锁屏与状态栏左上角稳定显示 **`中国电信`** + 4 格 `5G`；
+  - **Wi-Fi 扫描提速 5–70 倍（`kernel/wifi/`、`patches/wifi/ath12k-fast-scan-no-11d.patch`）**：一方面解析 `apple80211_scan_request` 信道列表并新增 `nw_wifi_scan_channels()` 实现按需信道扫描与自适应驻留（`active=30 ms`、`passive=105 ms`、`CONSERVATIVE`），另一方面定位并消除 `ath12k` 每次未连接扫描创建/销毁临时 scan vdev 重复触发 `WMI_11D_SCAN_START_CMDID` 导致的 **4.88 s 固定全频段固件扫描阻塞**；实机验证单信道扫描由 `4,921 ms` 降至 **`68–72 ms`（~70×）**、25 信道 5 GHz 扫描降至 **`883–894 ms`（~6.5×）**、38 信道全频段扫描降至 **`1,347–1,357 ms`（~5×）**；持久化 UFS-Data AKS 保持生效，重输一次 Wi-Fi 密码后即可跨重启持久自动连接；
+  - **锁屏后电源键单按瞬时亮屏（`kernel/hid/NativeHidInput.cpp`、`kernel/hid/XiguaTouchStartup27.cpp`）**：根因在于原 HID 报告描述符将实体电源/音量键放在启动键盘顶层集合（`UsagePage=0x01 / Usage=0x06`）且 `Product` 名称不匹配，导致 DriverKit `AppleUserHIDEventDriver` 接管并被 `backboardd` 划归 `BKKeyboardHIDEventProcessor` 外部键盘处理，单次 `0x0c / 0x30` 亮屏事件被吞并；现改为标准内置 **Consumer Control 顶层集合（`UsagePage=0x0C / Usage=0x01`）**，高优先级匹配内核态 `IOHIDEventDriver`（`IOProbeScore=50000`，零 DriverKit 延迟）并启用 8 ms 零宽限 SPMI 轮询与首采样即触发；实机静置锁屏 10 秒后验证 **单次按键 `0.53 s` 锁屏、单次按键 `0.02 s`（20 ms）亮屏**（`locked=True woke=True`）。
 
 - **根治每次开机图标加载慢与 `com.apple.IconsCache` 失效（[bindfs-stable-fsid-uuid-and-ls-store-persist.patch](patches/xnu/bindfs-stable-fsid-uuid-and-ls-store-persist.patch)）**：
   - 根因：`bsd/miscfs/bindfs/bind_vfsops.c` 此前通过全局递增 `vfs_getnewfsid` 分配易变 `f_fsid` 且未实现 `ATTR_VOL_UUID`，一旦其他只读 overlay 数量变化导致 `/private/preboot/Cryptexes/OS/System` 的 `f_fsid` 偏移，复用旧 `.csstore` 会令 Safari WebKit 扩展查询报 `-10814`；为此旧补丁每逢开机无条件删除两份 LaunchServices `.csstore`（`ls=2`），而 `IconServices` 通过 `lsDatabaseUUID` 校验 `com.apple.IconsCache`，导致每次开机全部桌面与设置图标缓存 100% 失效并在 GPU 上重绘；
@@ -85,9 +90,11 @@
   - `kernel/power/`：ADSP PMIC GLINK 充电通道初始化（`AdspProbe.cpp`）与电池/外部供电充电状态上报（`XiguaBattery27.cpp`）；
   - `kernel/security/`：`IOAESAccelerator` 本地 AKS 派生软件密钥及 AES-CBC/ECB/CTR 引擎（`NativeAES.cpp`、`OriginalAESABI.h`）；
   - `kernel/ufs/`：IO 一致性 8 槽并行 UFS 读取、WriteBooster、无锁缓冲池与块设备；
-  - `kernel/usb/`：Stage 5 离线基带启动修复与 USB CDC 调试通道。
+  - `kernel/usb/`：Stage 5 离线基带启动修复与 USB CDC 调试通道；
+  - `kernel/wifi/`：`en0` `apple80211` 信道列表解析与 `nw_wifi_scan_channels()` 按需扫描（`XiguaWifiNet27.cpp`、`nw_abi.h`、`nw_sta.c`）。
 - [patches/gpu-frontend/](patches/gpu-frontend/)：面向 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`b17c4b77`）的 xigua iOS 27 增量补丁（`native-metal-xigua-ios27.patch`）及 arm64e LLVM IR PAC 认证工具（`xigua_rust_arm64e.cpp`），构建单一零 Vulkan `NativeAdrenoMetal.bundle` 以独立只读 GPU addon 挂载加载。
 - [patches/mediacapture/](patches/mediacapture/)：独立只读挂载的 `ISP.mediacapture` FigCapture provider 插件源码（连接 `AppleCamera` 内核驱动与原装相机 App，不改动任何 Apple 原装用户态文件）。
+- [patches/wifi/](patches/wifi/)：WCN7850 `ath12k` 极速扫描补丁（`ath12k-fast-scan-no-11d.patch`，禁用每轮扫描重复触发 4.88 s 11D 全频段固件扫描并调优自适应信道驻留）。
 - [patches/xnu/](patches/xnu/)：XNU VFS/内核补丁（含 `bindfs-stable-fsid-uuid-and-ls-store-persist.patch` 确定性 `bindfs` `f_fsid`/`ATTR_VOL_UUID` 与跨重启 `.csstore` 持久化修复）。
 - [mainline.json](mainline.json)：上游修订、硬件配置参数与选定主线构建产物的 SHA-256。
 - 许可证见 [LICENSE](LICENSE) 及 [LICENSES/](LICENSES/)（包含 `ShengUfs`、`NativeAdreno` MIT 与 `NativeMetal` MIT 许可声明）。各源码文件保留其 SPDX 标记。

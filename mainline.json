@@ -1,7 +1,7 @@
 {
-  "selected_at": "2026-12-06T09:00:00Z",
+  "selected_at": "2026-12-06T02:10:00Z",
   "target": "xigua iOS 27.0.1 24A446",
-  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal + persistent LaunchServices/IconServices cache (deterministic boot bindfs f_fsid + ATTR_VOL_UUID, ls=-2 consecutive-boot preservation) + 120 Hz desktop/app-launch stutter root-cause fix + Triple-Camera & PM8550 Flash/Torch mainline (upstream UniXNU f383c9fa + Adreno740 a8a41de8 16 KiB + Method 21 SubmitManifestFlex + PreemptCntl 0->0x341 rearm eliminating hang reason=2 + sheng-gpu-preempt=1 foreground Ring-0 priority + batched VM_WIMG_WCOMB display swapchain promotion + 12/8 ms CPU/GPU DVFS kernel 5a74a800, breezeczz/NativeMetal main @ fca69623 on UniXNU/NativeMetal 2077 @ b17c4b77 with A740 1x sysmem default + small-texture/event 256 KiB slab + WC shared RT IOSurfaces, native SM8550 Triple-Camera + PM8550 Flash/Torch + ISP.mediacapture, pure-kernel IOAudio2 Audio/Actuator, Dual-SIM 5G SA AP-IMS, WCN7850 Wi-Fi, Bluetooth; zero Vulkan, zero m2v, zero Apple iOS image changes)",
+  "status": "Stage 5 Route 3 Zero-Vulkan NativeMetal + Carrier Name (Slot-2-only CBD 0x4f & QMI NAS 0x0044 proactive PLMN query) + WCN7850 70x Fast Channel-Filtered Wi-Fi Scan (ath12k 11D per-scan loop disabled) + Instant Single-Press Power Button Lock/Wake (in-kernel IOHIDEventDriver Consumer Control 0x0C/0x01 + 8 ms zero-leeway SPMI polling) + persistent LaunchServices/IconServices cache + 120 Hz desktop/app-launch stutter root-cause fix + Triple-Camera & PM8550 Flash/Torch mainline (kernel e6baec9c, breezeczz/NativeMetal main @ fca69623, zero Vulkan, zero m2v, zero Apple iOS image changes)",
   "platform": {
     "architecture": "arm64e",
     "page_size": 16384,
@@ -10,20 +10,20 @@
   },
   "artifacts": {
     "boot_image": {
-      "sha256": "df063d9eef40de3fc06202a3002ed455b589894efd9be9c584974ef3f7c4ca64",
+      "sha256": "aeeb7e4ce40422915b303dad541a758c7db768daad86806a24373289673c1930",
       "bytes": 76861440
     },
     "prelinked_kernel": {
-      "sha256": "5a74a8005c38e6b07add1811af8de0e1509da52b9070c7ef7fcd072a1e26e638",
+      "sha256": "e6baec9cd92cc86e6b0772e23881687d9a617b1754cf627664b5a245396951ad",
       "bytes": 116260864
     },
     "native_kernel": {
-      "sha256": "de87706a39cad9ff276ebbac66400d9fa0eaf412a3d8bc74b0a490df76c14d2e",
-      "bytes": 42809216
+      "sha256": "7ab6f5dc18e27eb128332b65c0ab4b59f64ccc1d815b526e434de6c4e5086df5",
+      "bytes": 42794584
     },
     "packed_kernel": {
-      "sha256": "b448bd60e66ebe92e91d4f97c97bd3abb477babc1044db5b3fb9fed801be607b",
-      "bytes": 57399632
+      "sha256": "ccc8bdeeee4fd8e4c3be68e8fc832626828a7e375836264919858533fb506a67",
+      "bytes": 57370976
     }
   },
   "gpu_sources": {
@@ -61,7 +61,10 @@
   },
   "wifi_settings": {
     "station": "en0",
-    "cache_read_view": true
+    "cache_read_view": true,
+    "channel_filtered_scan": true,
+    "ath12k_per_scan_11d_disabled": true,
+    "adaptive_dwell_conservative": true
   },
   "pdc_selector": "/chosen/xigua27-touch-irq=1",
   "home_edge_dispatch": true,
@@ -109,6 +112,10 @@
   "physical_keys": {
     "hid_product": "xigua PMIC Power/Volume Keys",
     "hid_transport": "SPMI",
+    "hid_driver": "IOHIDEventDriver",
+    "primary_usage_page": "0x0c",
+    "primary_usage": "0x01",
+    "poll_interval_ms": 8,
     "report_id": 2,
     "power": {
       "pmic": "PMK8550",
