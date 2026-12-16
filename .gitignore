@@ -1,5 +1,6 @@
 *
 !/.gitignore
+!/.gitmodules
 !/README.md
 !/mainline.json
 !/LICENSE
@@ -17,8 +18,11 @@
 !/board/package/ios27-usb/**/*.c
 !/board/package/ios27-usb/**/*.cpp
 !/board/package/ios27-usb/**/*.inc
+!/drivers/
+!/drivers/NativeIOA2Audio
 !/kernel/
 !/kernel/audio/
+!/kernel/audio/README.md
 !/kernel/camera/
 !/kernel/display/
 !/kernel/gpu/

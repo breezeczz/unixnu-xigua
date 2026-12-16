@@ -29,7 +29,7 @@
   - 集成 PM8550 SPMI Flash LED 驱动，支持拍照自动闪光灯频闪（`m=2`）与录像常亮补光/手电筒（`m=1`）；
   - 用户态以独立只读 overlay 挂载 `patches/mediacapture/` 构建的 `ISP.mediacapture`（CDHash `b77b4b82`，220 KiB FigCapture provider），支持原装相机 App 预览、1x/0.5x/2x 变焦、拍照、前后摄录像与相册落盘。
 - **此前 2026-12-03 主线特性全部保留**：
-- **纯内核音频与触感栈（零用户态音频/触感插件）**：`XiguaIOA2Device` 直接在内核态向原装 `IOAudio2Family` / `audiomxd` 发布 `Speaker`、`Receiver`、`HPMic` 与 `Actuator` 四个端点，彻底移除了旧版用户态 `ShengAudio.pdev` 与 `XiguaHaptics.pdev`；SPMI 总线映射缓存直驱 PM8550B HAP525 线性马达，消除多秒触感延迟与播放卡顿/爆音。
+- **纯内核音频与触感栈（零用户态音频/触感插件）**：已将板级无关的纯内核 `IOAudio2Device` 驱动抽离为独立社区仓库 [`breezeczz/NativeIOA2Audio`](https://github.com/breezeczz/NativeIOA2Audio)（以 submodule 挂在 `drivers/NativeIOA2Audio`），向原装 `IOAudio2Family` / `audiomxd` 发布 `Speaker`、`Receiver`、`HPMic` 与可选 `Actuator` 端点，彻底移除了旧版用户态 `ShengAudio.pdev` 与 `XiguaHaptics.pdev`；`xigua` 板级策略（`x27-hap`、19.2 MHz ZTS slew）及 PM8550B HAP525 线性马达 SPMI 直驱保留在本仓库 `kernel/audio/` 中并通过薄适配层接入。
 - **动态温控/调频、不限时常驻、USB 远程干净重启、启动期显示就绪屏障、持久化 AKS 保护、「文件」App 根挂载修复、120 Hz 流畅度、多任务快照兼容、充电显示、本地安全软件 AES 与 ColorOS 17 LUN4 蜂窝兼容内核基线（内核 `8254bc8f`）**：
   - **支持关闭自动重启定时（不限时常驻）并兼容基带控制准入**：在 `kernel/usb/XiguaRecovery.c` 支持 `xigua27-recovery-seconds=0` 禁用有限定时自动重启（保留每 2 秒 Gunyah 硬件看门狗正常喂狗，且向运行时子系统传递 30 天安全截止窗口 `~2.59×10^9 ms <= UINT32_MAX`，避免溢出 `absolutetime_to_nanoseconds` 导致 `xigua_baseband_control_context_ready()` 拒绝基带唤醒而卡在 `DMS mode=5`；测试镜像传 `60..1800` 或缺省仍维持有限回归定时）。
   - **新增 USB CDC 远程干净重启命令（`reboot.now`）**：在 `kernel/usb/vermeer_usb_debug.c` 与 `kernel/usb/XiguaRecovery.c` 新增主机端 CDC 串口命令 `reboot.now`，在不限时常驻模式下可由主机主动触发音频/充电/运行时安全退场、APFS Data 同步与 `reboot_kernel(RB_AUTOBOOT)` 干净重启回 Android。
@@ -81,7 +81,7 @@
 
 - [board/](board/)：板级配置（`board.toml`、`feeds.toml`、`configs/xigua_ios27_16k_defconfig`）及基础板载驱动源码。本地设备专属的 APFS Data 卷 UUID 已留作占位符，由本地构建配置提供。
 - [kernel/](kernel/)：**全部纯内核侧适配源码**（替代原 `overrides/`，不含任何用户态代码）：
-  - `kernel/audio/`：纯内核 `IOAudio2Device`（`Speaker` / `Receiver` / `HPMic` / `Actuator`）、PM8550B HAP525 触感、ADSP PCM 与语音路由；
+  - `kernel/audio/`：薄板级适配层（`XiguaIOA2Audio.h/.cpp`，对接 `drivers/NativeIOA2Audio` 子模块并解析 `x27-hap`）、PM8550B HAP525 触感、ADSP PCM 与语音路由；
   - `kernel/camera/`：SM8550 Titan 780 三摄（IMX890 / IMX355 / S5K3P9）、PM8550 闪光灯/手电筒、16-lease 共享 APPS SMMU 与 `AppleCamera` IOService；
   - `kernel/display/`：DPU 双环无闪烁与中断驱动 GPU 围栏唤醒（`NativeLegacyDisplay.cpp`）；
   - `kernel/gpu/`：Adreno 740 16 KiB KMD 适配（同步至上游 `a8a41de8` + 双环恢复围栏修复）、8 档 GPU DCVS 与 SM8550 EPSS CPU/L3 调频；
@@ -92,6 +92,7 @@
   - `kernel/ufs/`：IO 一致性 8 槽并行 UFS 读取、WriteBooster、无锁缓冲池与块设备；
   - `kernel/usb/`：Stage 5 离线基带启动修复与 USB CDC 调试通道；
   - `kernel/wifi/`：`en0` `apple80211` 信道列表解析与 `nw_wifi_scan_channels()` 按需扫描（`XiguaWifiNet27.cpp`、`nw_abi.h`、`nw_sta.c`）。
+- [drivers/NativeIOA2Audio](drivers/NativeIOA2Audio)：独立社区驱动 [`breezeczz/NativeIOA2Audio`](https://github.com/breezeczz/NativeIOA2Audio) 子模块（纯内核 `IOAudio2Device` 驱动与 `24A446` 绑定）。
 - [patches/gpu-frontend/](patches/gpu-frontend/)：面向 [`UniXNU/NativeMetal`](https://github.com/UniXNU/NativeMetal) `2077` 分支（`b17c4b77`）的 xigua iOS 27 增量补丁（`native-metal-xigua-ios27.patch`）及 arm64e LLVM IR PAC 认证工具（`xigua_rust_arm64e.cpp`），构建单一零 Vulkan `NativeAdrenoMetal.bundle` 以独立只读 GPU addon 挂载加载。
 - [patches/mediacapture/](patches/mediacapture/)：独立只读挂载的 `ISP.mediacapture` FigCapture provider 插件源码（连接 `AppleCamera` 内核驱动与原装相机 App，不改动任何 Apple 原装用户态文件）。
 - [patches/wifi/](patches/wifi/)：WCN7850 `ath12k` 极速扫描补丁（`ath12k-fast-scan-no-11d.patch`，禁用每轮扫描重复触发 4.88 s 11D 全频段固件扫描并调优自适应信道驻留）。
