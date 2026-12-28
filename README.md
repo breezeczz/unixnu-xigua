@@ -98,7 +98,7 @@
 - [patches/wifi/](patches/wifi/)：WCN7850 `ath12k` 极速扫描补丁（`ath12k-fast-scan-no-11d.patch`，禁用每轮扫描重复触发 4.88 s 11D 全频段固件扫描并调优自适应信道驻留）。
 - [patches/xnu/](patches/xnu/)：XNU VFS/内核补丁（含 `bindfs-stable-fsid-uuid-and-ls-store-persist.patch` 确定性 `bindfs` `f_fsid`/`ATTR_VOL_UUID` 与跨重启 `.csstore` 持久化修复）。
 - [mainline.json](mainline.json)：上游修订、硬件配置参数与选定主线构建产物的 SHA-256。
-- 许可证见 [LICENSE](LICENSE) 及 [LICENSES/](LICENSES/)（包含 `ShengUfs`、`NativeAdreno` MIT 与 `NativeMetal` MIT 许可声明）。各源码文件保留其 SPDX 标记。
+- 许可证见 [LICENSE](LICENSE)（**源码可见协议 `NC-NR-MITNC-1.0`：仅限个人非商业学习与测试，禁止商用、禁止分发/再发布、禁止 Anthropic / Claude 及相关抓取/训练/服务使用**）及 [LICENSES/](LICENSES/)（保留上游 `UniXNU` `BSD-2-Clause-Patent`、`ShengUfs`、`NativeAdreno` MIT 与 `NativeMetal` MIT 原许可声明）。各源码文件保留其 SPDX 标记。
 
 完整重建仍需原有私有构建树、匹配工具链与源码，以及自行准备的 Apple 系统输入和厂商固件。Apple 系统镜像、XNU 原厂源码、内核二进制、厂商固件、签名材料及设备原始日志均保存在 Git 之外。
 

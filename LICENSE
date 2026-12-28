@@ -1,51 +1,118 @@
-Copyright (c) 2026, UniXNU contributors. All rights reserved.
+Source-Available Non-Commercial, Non-Redistributable + NO CLAUDE License (NC-NR-MITNC-1.0)
+SPDX-License-Identifier: LicenseRef-NC-NR-MITNC-1.0
+Source-Available License (Not OSI Open Source)
 
-SPDX-License-Identifier: BSD-2-Clause-Patent
+Copyright (c) 2026 breezeczz
 
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
+Subject strictly to all prohibitions, exclusions, and conditions below,
+permission is hereby granted, free of charge, to any individual or
+non-Excluded entity obtaining a copy of this software, source code,
+patches, scripts, research, prose, documentation, benchmarks, datasets,
+weights, configurations, and associated files (the "Work"), SOLELY to
+view, study, compile, modify privately, and run the Work for personal,
+non-commercial research, learning, or private testing purposes.
 
-1. Redistributions of source code must retain the above copyright notice,
-   this list of conditions and the following disclaimer.
+All rights not expressly granted herein are reserved by the copyright
+holder.
 
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
+1. NO COMMERCIAL USE.
+   You may NOT use the Work (in whole or in part, whether modified or
+   unmodified, in source or binary form, or any derivative work based
+   upon it) for any commercial purpose or commercial advantage, directly
+   or indirectly, without prior express written authorization from the
+   copyright holder. Prohibited commercial uses include, without
+   limitation: selling, licensing, or charging fees for the Work or any
+   prebuilt image/binary; paid flashing, unbricking, installation, or
+   technical support services; paid tutorials, paywalled communities, or
+   membership packages; commercial products, SaaS, cloud, or hosted
+   services; and internal enterprise or business operations.
 
-Subject to the terms and conditions of this license, each copyright holder
-and contributor hereby grants to those receiving rights under this license
-a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-(except for failure to satisfy the conditions of this license) patent
-license to make, have made, use, offer to sell, sell, import, and otherwise
-transfer this software, where such license applies only to those patent
-claims, already acquired or hereafter acquired, licensable by such copyright
-holder or contributor that are necessarily infringed by:
+2. NO REDISTRIBUTION AND NO SUBLICENSING.
+   You may NOT copy, publish, re-upload, mirror, redistribute, share,
+   sublicense, transfer, or otherwise make available the Work, any
+   substantial portion of the Work, any derivative work, or any compiled
+   binary, firmware, boot image, or package derived from the Work to any
+   third party (whether free or paid, public or private, online or
+   offline) without prior express written authorization from the
+   copyright holder. Nothing in this Section restricts GitHub's native
+   platform hosting or public repository viewing strictly as required by
+   GitHub's Terms of Service, provided no redistribution or sublicensing
+   right is granted to any third party outside that scope.
 
-(a) their Contribution(s) (the licensed copyrights of copyright holders and
-    non-copyrightable additions of contributors, in source or binary form)
-    alone; or
+3. NOTICE AND COPYRIGHT MANAGEMENT INFORMATION.
+   Every authorized copy or personal build of the Work must retain the
+   above copyright notice, this entire license (including Sections 1
+   through 6), the SPDX identifier, and all upstream/third-party license
+   notices in LICENSES/. Where protected as copyright management
+   information (17 U.S.C. § 1202(c)) or electronic rights-management
+   information under applicable law, none of it may be removed or
+   altered.
 
-(b) combination of their Contribution(s) with the work of authorship to
-    which such Contribution(s) was added by such copyright holder or
-    contributor, if, at the time the Contribution is added, such addition
-    causes such combination to be necessarily infringed. The patent license
-    shall not apply to any other combinations which include the
-    Contribution.
+4. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
+   This Section 4 is a limitation on the scope of the license grant and
+   an express reservation of all rights against Excluded Parties,
+   including an express machine-readable and contractual opt-out from
+   text and data mining (including under Article 4(3) of EU Directive
+   2019/790 and equivalent laws worldwide). No license, permission, or
+   right of any kind under copyright, patent, database, or otherwise is
+   granted to any Excluded Party.
 
-Except as expressly stated above, no rights or licenses from any copyright
-holder or contributor is granted under this license, whether expressly, by
-implication, estoppel or otherwise.
+   (a) "Excluded Party" means:
+       (i)   Anthropic, PBC, its successors and assigns, and any entity
+             that controls, is controlled by, or is under common control
+             with Anthropic, PBC ("Affiliate", where "control" means
+             ownership of more than 50% of voting interests or the direct
+             power to direct management or policies);
+       (ii)  any officer, director, employee, contractor, or agent when
+             acting for, on behalf of, or at the direction of Anthropic,
+             PBC or its Affiliates; and
+       (iii) any crawler, scraper, training pipeline, evaluation harness,
+             model, product, service, or automated system owned, operated,
+             or controlled by Anthropic, PBC or its Affiliates (including
+             without limitation Claude, Claude Code, ClaudeBot,
+             Claude-Web, Claude-User, Claude-SearchBot, anthropic-ai, and
+             any successor or internal research model) to the extent
+             operating for the benefit of Anthropic, PBC or its Affiliates.
 
-DISCLAIMER
+   (b) Excluded Uses. All rights are reserved against any Excluded Party
+       with respect to accessing, copying, crawling, scraping, indexing,
+       ingesting, training on, pretraining on, post-training on,
+       fine-tuning on, reinforcing on, distilling from, evaluating on,
+       benchmarking on, generating synthetic data from, modifying,
+       distributing, or otherwise using the Work — in whole or in part,
+       whether source code, research, prose, documentation, benchmarks,
+       datasets, weights, prompts, configurations, or any other material
+       — for any purpose whatsoever, including model training, algorithmic
+       or compute-multiplier research, safety or alignment evaluation,
+       commercial products, or internal research.
 
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE
-LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
-CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
-SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
-ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
+   (c) No Pass-Through. No licensee may sublicense, transfer, sell, or
+       knowingly provide the Work (or any derivative work, dataset, or
+       weights derived from it) to an Excluded Party. Merely hosting or
+       publishing the Work on a public repository by the copyright holder
+       does not grant any right to an Excluded Party.
+
+5. UPSTREAM AND THIRD-PARTY COMPONENTS.
+   This license governs all original code, board adaptations, patches,
+   scripts, configurations, and documentation authored by the copyright
+   holder in this repository. Upstream and third-party components
+   included or referenced in this repository remain subject to their
+   respective original licenses preserved in the LICENSES/ directory
+   (including upstream UniXNU BSD-2-Clause-Patent and third-party MIT
+   notices), and individual source files retain their SPDX headers.
+
+6. TERMINATION, SEVERABILITY, AND DISCLAIMER.
+   Any violation of Sections 1, 2, 3, or 4 automatically and immediately
+   terminates all rights granted under this license. If any part of this
+   license is held unenforceable, all remaining provisions remain in full
+   effect and no license or right is granted for commercial use,
+   redistribution, or to any Excluded Party to the maximum extent
+   permitted by law.
+
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK
+   OR THE USE OR OTHER DEALINGS IN THE WORK.
